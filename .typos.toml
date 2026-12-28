@@ -1,0 +1,2 @@
+[files]
+extend-exclude = ["internal/report/words_nl.go", "internal/report/words_de.go"]

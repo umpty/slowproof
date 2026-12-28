@@ -1,87 +1,57 @@
-// Command slowproof prints a greeting.
+// Command slowproof measures an internet connection for weeks and writes a report that says what was measured.
 package main
 
 import (
-	"errors"
-	"flag"
-	"fmt"
-	"io"
+	"context"
 	"os"
-	"runtime"
+	"os/signal"
 	"runtime/debug"
+	"sync/atomic"
 	"syscall"
 
-	"github.com/umpty/slowproof/internal/greet"
+	"github.com/umpty/slowproof/internal/cli"
 )
 
-const (
-	exitFailure = 1
-	exitUsage   = 2
-)
-
-const usage = "usage: slowproof [--help | --version]\n"
-
-const help = usage + `
-  -h, --help  print this help
-  --version   print the version
-
-Exit codes: 0 success, 1 failure, 2 wrong usage
-
-Example: slowproof
-`
-
-var errArgument = errors.New("unexpected argument")
+const signalExitBase = 128
 
 func main() {
-	text, err := respond(os.Args[1:])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "slowproof: %v\n%s", err, usage)
-		os.Exit(exitUsage)
-	}
-
-	if _, err := os.Stdout.WriteString(text); err != nil && !closedPipe(err) {
-		fmt.Fprintf(os.Stderr, "slowproof: %v\n", err)
-		os.Exit(exitFailure)
-	}
+	os.Exit(run())
 }
 
-func respond(arguments []string) (string, error) {
-	flags := flag.NewFlagSet("slowproof", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+func run() int {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	showVersion := flags.Bool("version", false, "")
+	var caught atomic.Int64
 
-	if err := flags.Parse(arguments); errors.Is(err, flag.ErrHelp) {
-		return help, nil
-	} else if err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		if received, ok := <-signals; ok {
+			if number, isSignal := received.(syscall.Signal); isSignal {
+				caught.Store(int64(number))
+			}
+
+			cancel()
+		}
+	}()
+
+	code := cli.Main(ctx, os.Args[1:], cli.Real(version()))
+
+	if number := caught.Load(); number != 0 {
+		return signalExitBase + int(number)
 	}
 
-	if flags.NArg() > 0 {
-		return "", fmt.Errorf("%w: %s", errArgument, flags.Arg(0))
-	}
-
-	if *showVersion {
-		return "slowproof " + version() + "\n", nil
-	}
-
-	return greet.Greet("world") + "\n", nil
+	return code
 }
 
 // version returns the tag the program was built from.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
-	if !ok {
+	if !ok || info.Main.Version == "" {
 		return "unknown"
 	}
 
 	return info.Main.Version
-}
-
-// closedPipe reports whether err says that the reader of the output is gone.
-// On Unix the runtime ends the program with SIGPIPE before a write returns.
-func closedPipe(err error) bool {
-	const brokenPipe, noData = syscall.Errno(109), syscall.Errno(232)
-
-	return runtime.GOOS == "windows" && (errors.Is(err, brokenPipe) || errors.Is(err, noData))
 }
