@@ -122,7 +122,7 @@ func newSession(t *testing.T) *session {
 	s.env = &cli.Environment{
 		Stdin: strings.NewReader(""), Stdout: s.out, Stderr: s.err,
 		Getenv:     func(key string) string { return map[string]string{"SLOWPROOF_DB": filepath.Join(dir, "db")}[key] },
-		Executable: "/usr/local/bin/slowproof", GOOS: "linux", Version: "v0.0.0", Clock: s.clock, Machine: machine{}, Tester: s.tester,
+		Executable: filepath.Join(dir, "slowproof"), GOOS: "linux", Version: "v0.0.0", Clock: s.clock, Machine: machine{}, Tester: s.tester,
 		HTTP: http.DefaultClient,
 	}
 
@@ -466,7 +466,8 @@ func TestTimerFilesNameTheProgramAndTheDatabase(t *testing.T) {
 	s := newSession(t)
 
 	service := s.must(cmdTimer, "systemd", flagDB, filepath.Join(s.dir, "my data.db"))
-	if !strings.Contains(service, `ExecStart="/usr/local/bin/slowproof" "run" "--quiet" "--db" "`) || !strings.Contains(service, "my data.db") {
+	program := strings.ReplaceAll(s.env.Executable, `\`, `\\`)
+	if !strings.Contains(service, `ExecStart="`+program+`" "run" "--quiet" "--db" "`) || !strings.Contains(service, "my data.db") {
 		t.Errorf("got %q", service)
 	}
 
@@ -478,7 +479,7 @@ func TestTimerFilesNameTheProgramAndTheDatabase(t *testing.T) {
 		t.Errorf("got %q", plist)
 	}
 
-	if line := s.must(cmdTimer, "cron"); !strings.HasPrefix(line, "*/15 * * * * '/usr/local/bin/slowproof' 'run' '--quiet'") {
+	if line := s.must(cmdTimer, "cron"); !strings.HasPrefix(line, "*/15 * * * * '"+s.env.Executable+"' 'run' '--quiet'") {
 		t.Errorf("got %q", line)
 	}
 

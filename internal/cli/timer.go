@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/umpty/slowproof/internal/timer"
@@ -61,6 +62,10 @@ func timerCommand(_ context.Context, arguments []string, env *Environment) error
 }
 
 func timerText(kind string, env *Environment, path string) (string, error) {
+	if !slices.Contains([]string{"systemd", "systemd-timer", "launchd", "cron"}, kind) {
+		return "", usageError("%q is not systemd, launchd or cron", sanitize(strings.TrimSuffix(kind, "-timer")))
+	}
+
 	if !filepath.IsAbs(env.Executable) {
 		return "", fmt.Errorf("%w (%s), so it cannot be written into a file", errNoPlace, sanitize(env.Executable))
 	}
@@ -91,7 +96,7 @@ func timerText(kind string, env *Environment, path string) (string, error) {
 	case "cron":
 		text, err = timer.Cron(env.Executable, database)
 	default:
-		return "", usageError("%q is not systemd, launchd or cron", sanitize(strings.TrimSuffix(kind, "-timer")))
+		return "", usageError("%q is not systemd, launchd or cron", sanitize(kind))
 	}
 
 	if err != nil {
