@@ -18,6 +18,8 @@ import (
 //nolint:gochecknoglobals // it guards a directory that all tests share
 var coverage sync.Mutex
 
+const commandContract = "contract"
+
 func TestAnswersArguments(t *testing.T) {
 	t.Parallel()
 
@@ -32,12 +34,14 @@ func TestAnswersArguments(t *testing.T) {
 		stdout    string
 		stderr    string
 	}{
-		{name: "greeting", stdout: "hello, world\n"},
+		{name: "no arguments", code: 2, stderr: usage},
 		{name: "help", arguments: []string{"--help"}, stdout: usage},
 		{name: "short help", arguments: []string{"-h"}, stdout: usage},
 		{name: "version", arguments: []string{"--version"}, stdout: "slowproof "},
-		{name: "unknown option", arguments: []string{"--unknown"}, code: 2, stderr: usage},
-		{name: "unexpected argument", arguments: []string{"unknown"}, code: 2, stderr: usage},
+		{name: "unknown command", arguments: []string{"unknown"}, code: 2, stderr: usage},
+		{name: "unknown option", arguments: []string{commandContract, "--unknown"}, code: 2, stderr: "slowproof contract: wrong usage"},
+		{name: "contract help", arguments: []string{commandContract, "--help"}, stdout: "usage: slowproof contract"},
+		{name: "timer", arguments: []string{"timer", "cron"}, stdout: "'run' '--quiet'"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -47,6 +51,7 @@ func TestAnswersArguments(t *testing.T) {
 			command := exec.CommandContext(t.Context(), binary, test.arguments...)
 			command.Stdout = &stdout
 			command.Stderr = &stderr
+			command.Env = isolated(t)
 
 			if got := exitCode(t, run(command)); got != test.code {
 				t.Errorf("exit code = %d, want %d", got, test.code)
@@ -55,6 +60,56 @@ func TestAnswersArguments(t *testing.T) {
 			expect(t, "stdout", stdout.String(), test.stdout)
 			expect(t, "stderr", stderr.String(), test.stderr)
 		})
+	}
+}
+
+// isolated gives a program an empty home, so that no test reads or writes the real data of the user.
+func isolated(t *testing.T) []string {
+	t.Helper()
+
+	home := t.TempDir()
+
+	return []string{"GOCOVERDIR=" + os.Getenv("GOCOVERDIR"), "HOME=" + home, "XDG_DATA_HOME=" + filepath.Join(home, "data"), "LOCALAPPDATA=" + home, "PATH=" + os.Getenv("PATH")}
+}
+
+func TestSetupAndReportThroughTheBinary(t *testing.T) {
+	t.Parallel()
+
+	binary := build(t)
+	env := isolated(t)
+	dir := t.TempDir()
+
+	call := func(arguments ...string) (string, string, int) {
+		var stdout, stderr strings.Builder
+
+		command := exec.CommandContext(t.Context(), binary, arguments...)
+		command.Stdout, command.Stderr, command.Env, command.Dir = &stdout, &stderr, env, dir
+
+		code := exitCode(t, run(command))
+
+		return stdout.String(), stderr.String(), code
+	}
+
+	if _, stderr, code := call("run"); code != 1 || !strings.Contains(stderr, "nothing is recorded yet") {
+		t.Errorf("run before setup: %d %q", code, stderr)
+	}
+
+	for _, arguments := range [][]string{
+		{commandContract, "--down", "1000/800/600", "--up", "100/80/50"},
+		{"server", "--url", "ws://127.0.0.1:9"},
+		{"status"},
+	} {
+		if stdout, stderr, code := call(arguments...); code != 0 {
+			t.Fatalf("%v: %d %s %s", arguments, code, stdout, stderr)
+		}
+	}
+
+	if stdout, _, code := call("report"); code != 1 || stdout != "" {
+		t.Errorf("a report of nothing: %d %q", code, stdout)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "report.html")); err == nil {
+		t.Error("a report of nothing was written")
 	}
 }
 
@@ -70,7 +125,7 @@ func TestFailsWhenOutputCannotBeWritten(t *testing.T) {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(t.Context(), build(t))
+	command := exec.CommandContext(t.Context(), build(t), "--version")
 	command.Stdout = readOnly
 	command.Stderr = &stderr
 
@@ -94,7 +149,7 @@ func TestStopsQuietlyWhenOutputIsClosed(t *testing.T) {
 
 	var stderr strings.Builder
 
-	command := exec.CommandContext(t.Context(), build(t))
+	command := exec.CommandContext(t.Context(), build(t), "--help")
 	command.Stdout = writer
 	command.Stderr = &stderr
 
