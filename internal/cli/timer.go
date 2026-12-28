@@ -81,6 +81,10 @@ func timerText(kind string, env *Environment, path string) (string, error) {
 		database = resolved
 	}
 
+	return renderTimer(kind, env.Executable, database)
+}
+
+func renderTimer(kind, executable, database string) (string, error) {
 	var (
 		text string
 		err  error
@@ -88,19 +92,17 @@ func timerText(kind string, env *Environment, path string) (string, error) {
 
 	switch kind {
 	case "systemd":
-		text, err = timer.SystemdService(env.Executable, database)
+		text, err = timer.SystemdService(executable, database)
 	case "systemd-timer":
 		text = timer.SystemdTimer()
 	case "launchd":
-		text, err = timer.Launchd(env.Executable, database)
-	case "cron":
-		text, err = timer.Cron(env.Executable, database)
+		text, err = timer.Launchd(executable, database)
 	default:
-		return "", usageError("%q is not systemd, launchd or cron", sanitize(kind))
+		text, err = timer.Cron(executable, database)
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("writing the file: %w", err)
+		return "", fmt.Errorf("rendering %s: %w", kind, err)
 	}
 
 	return text, nil
