@@ -78,7 +78,8 @@ type Words struct {
 	RuleTraffic   string
 	RuleDuring    string
 	RuleWire      string
-	Unseen        string
+	UnseenDown    string
+	UnseenUp      string
 	ConnOne       string
 	ConnMany      string
 	RuleSpeed     string
@@ -204,8 +205,9 @@ func english() *Words {
 		RuleCPUBefore: "The load of the processor, averaged over all processors, was under %d %% before the test. The load during the test was not read on this system.",
 		RuleTraffic:   "Other programs on this computer moved at most %d %% of the normal speed, or %d Mbit/s when that is more, in the seconds before and after the test, and this was read.",
 		RuleDuring:    "During the test the interface counted at most the payload of the test plus %d %% (headers, answers, data in the buffers and packets sent again; in the lab, lines that lost up to 5 %% of the packets stayed under it) plus %d %% of the normal speed.",
-		RuleWire:      "During the test the interface counted at most what the system counted for the connections of the test itself, resent packets and headers included, plus %d %%, plus %d %% of the normal speed.",
-		Unseen:        "Other traffic of this computer during a test can stay unseen up to about %s Mbit/s (%d %% of the normal speed of this line).",
+		RuleWire:      "During the test the interface counted, in each direction apart, at most what the system counted for the connections of the test itself, resent packets and headers included, plus %d %%, plus %d %% of the normal speed of that direction.",
+		UnseenDown:    "During a download test, other traffic of this computer can stay unseen, on average over the test, up to about %s Mbit/s received (%d %% of the normal download speed) and up to about %s Mbit/s sent (%d %% of the normal upload speed).",
+		UnseenUp:      "During an upload test, other traffic of this computer can stay unseen, on average over the test, up to about %s Mbit/s sent (%d %% of the normal upload speed) and up to about %s Mbit/s received (%d %% of the normal download speed).",
 		RuleSpeed:     "The speed that was measured is never used to leave a result out.",
 		Method:        "Method",
 		MethodBasis:   "Speeds are those of the payload, 1 Mbit = 1,000,000 bit, and are compared with the promised speeds as they are. The guidance of BEREC (BoR (22) 81) asks for speeds in a contract, and for measuring them, at the level of the payload.",

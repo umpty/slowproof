@@ -123,8 +123,14 @@ func (runner *Runner) directions(ctx context.Context, settings *store.Settings, 
 	run.DownBps, run.DownBytes, run.DataBytes = down.Bps, down.Bytes, Moved(down.Moved)
 
 	downDelta := around.Between(first, second)
-	run.Around.OwnDown = down.Wire
-	run.Around.ForeignDown = foreign(&downDelta, down.Moved, down.Wire)
+	run.Around.OwnDown = down.Wire()
+	run.Around.ServerPrivate = run.Around.ServerPrivate || down.Private
+	received, sent, counted := foreign(&downDelta, &down)
+	run.Around.ForeignDown, run.Around.ForeignDownOpp = received, sent
+
+	if !counted {
+		run.Around.ForeignDown, run.Around.ForeignDownOpp = received, 0
+	}
 
 	if err != nil {
 		finish(run, err)
@@ -139,8 +145,14 @@ func (runner *Runner) directions(ctx context.Context, settings *store.Settings, 
 	run.UpBps, run.UpBytes, run.DataBytes = up.Bps, up.Bytes, run.DataBytes+Moved(up.Moved)
 
 	upDelta := around.Between(second, third)
-	run.Around.OwnUp = up.Wire
-	run.Around.ForeignUp = foreign(&upDelta, up.Moved, up.Wire)
+	run.Around.OwnUp = up.Wire()
+	run.Around.ServerPrivate = run.Around.ServerPrivate || up.Private
+	received, sent, counted = foreign(&upDelta, &up)
+	run.Around.ForeignUpOpp, run.Around.ForeignUp = received, sent
+
+	if !counted {
+		run.Around.ForeignUpOpp, run.Around.ForeignUp = 0, received
+	}
 	run.Around.CPUDuring = busiest(downDelta.CPU, upDelta.CPU)
 
 	if err = wrapTest(err); err != nil {
@@ -223,20 +235,25 @@ func rate(bytes int64, seconds float64) int64 {
 	return int64(float64(bytes) * bitsPerSecondPerByte / seconds)
 }
 
-// foreign is the traffic that went through the interface beyond what the test carried. When the system counted what
-// the connections of the test sent and received, resent packets included, only a small allowance is left. When it
-// did not, the allowance covers the headers, the answers and the packets that were sent again.
-func foreign(delta *around.Delta, moved, wire int64) int64 {
+// foreign is the traffic that went through the interface beyond what the test carried, in bit/s, received and sent. When the system counted what the connections of the test received and sent,
+// resent packets included, each way is held against its own count and only a small allowance is left. When it did
+// not, the sum of both ways is held against the payload and an allowance that covers headers, answers and packets
+// that were sent again, and is given as received, and the other direction is not seen.
+func foreign(delta *around.Delta, result *ndt7.Result) (received, sent int64, counted bool) {
 	if delta.RxBytes < 0 || delta.TxBytes < 0 || delta.Seconds <= 0 {
-		return record.Unknown
+		return record.Unknown, record.Unknown, true
 	}
 
-	own := moved * (percent + judge.AllowancePercent) / percent
-	if wire > 0 {
-		own = wire * (percent + judge.WireAllowancePercent) / percent
+	if result.Wire() < 0 {
+		own := result.Moved * (percent + judge.AllowancePercent) / percent
+
+		return rate(max(0, delta.RxBytes+delta.TxBytes-own), delta.Seconds), 0, false
 	}
 
-	return rate(max(0, delta.RxBytes+delta.TxBytes-own), delta.Seconds)
+	received = rate(max(0, delta.RxBytes-result.WireRx*(percent+judge.WireAllowancePercent)/percent), delta.Seconds)
+	sent = rate(max(0, delta.TxBytes-result.WireTx*(percent+judge.WireAllowancePercent)/percent), delta.Seconds)
+
+	return received, sent, true
 }
 
 func busiest(first, second float64) float64 {

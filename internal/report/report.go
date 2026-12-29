@@ -152,7 +152,12 @@ func describe(text *Words, name string, which way, summary *judge.Summary, runs 
 		made.Table = append(made.Table, row{level.name, []string{text.Kbit(level.kbit), reached}})
 	}
 
-	made.Lines, made.NoneYet = countedLines(text, counted, &promised, found)
+	other := contract.Up
+	if which == up {
+		other = contract.Down
+	}
+
+	made.Lines, made.NoneYet = countedLines(text, counted, &promised, &other, found, which)
 
 	if aside.N > 0 {
 		made.Aside = fmt.Sprintf(text.AsideSpeed, text.Mbit(aside.Lowest), text.Mbit(aside.Median), text.Mbit(aside.Highest), aside.N)
@@ -164,7 +169,7 @@ func describe(text *Words, name string, which way, summary *judge.Summary, runs 
 	return made
 }
 
-func countedLines(text *Words, counted *judge.Series, promised *record.Speeds, found *facts) (lines []string, none string) {
+func countedLines(text *Words, counted *judge.Series, promised, other *record.Speeds, found *facts, which way) (lines []string, none string) {
 	if counted.N == 0 {
 		return nil, text.Nocounted
 	}
@@ -181,8 +186,14 @@ func countedLines(text *Words, counted *judge.Series, promised *record.Speeds, f
 		lines = append(lines, fmt.Sprintf(text.Window, counted.Window.Count, counted.Window.Of, counted.Window.From, counted.Window.To))
 	}
 
-	unseen := found.unseenPercent()
-	lines = append(lines, fmt.Sprintf(text.Unseen, text.Kbit(promised.Normal*int64(unseen)/percent), unseen))
+	same, opposite := found.unseenPercent()
+	unseen := text.UnseenDown
+
+	if which == up {
+		unseen = text.UnseenUp
+	}
+
+	lines = append(lines, fmt.Sprintf(unseen, text.Kbit(promised.Normal*int64(same)/percent), same, text.Kbit(other.Normal*int64(opposite)/percent), opposite))
 
 	return lines, ""
 }
@@ -280,13 +291,14 @@ func gather(summary *judge.Summary, runs []record.Run) *facts {
 }
 
 // unseenPercent is how much of the normal speed other traffic of this computer can have during a test without being
-// seen: what the rules let pass beyond what the test itself carried.
-func (found *facts) unseenPercent() int {
+// seen, in the direction of the test and in the other one. With the count of the system both ways are held against
+// their own count. Without it the other direction is not seen at all.
+func (found *facts) unseenPercent() (same, opposite int) {
 	if found.wired {
-		return judge.WireAllowancePercent + judge.TrafficDuringPercent
+		return judge.WireAllowancePercent + judge.TrafficDuringPercent, judge.TrafficDuringPercent
 	}
 
-	return judge.AllowancePercent + judge.TrafficDuringPercent
+	return judge.AllowancePercent + judge.TrafficDuringPercent, percent
 }
 
 func (found *facts) medianRTT(text *Words) string {

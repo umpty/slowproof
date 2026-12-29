@@ -651,3 +651,15 @@ func TestTheProgramOfTheTimerCanBeGiven(t *testing.T) {
 		t.Errorf("got %q", line)
 	}
 }
+
+func TestAContractAboveWhatThePortShowsIsToldAtSetUp(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+
+	contains(t, "the contract", s.must(cmdContract, flagDown, "1000/950/900", flagUp, "100/80/50"), "shows at most 940 Mbit/s of payload")
+
+	if out := s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50"); strings.Contains(out, "shows at most") {
+		t.Errorf("a contract the port can show gets a warning: %s", out)
+	}
+}

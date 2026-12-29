@@ -23,13 +23,13 @@ func TestWireIsTheCountOfTheSystem(t *testing.T) {
 		noError(t, err)
 
 		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-			is(t, name+" without a count", result.Wire, int64(record.Unknown))
+			is(t, name+" without a count", result.Wire(), int64(record.Unknown))
 
 			continue
 		}
 
-		if result.Wire < result.Moved || result.Wire > result.Moved*12/10 {
-			t.Errorf("%s: the system counted %d for %d of payload", name, result.Wire, result.Moved)
+		if result.Wire() < result.Moved || result.Wire() > result.Moved*12/10 {
+			t.Errorf("%s: the system counted %d for %d of payload", name, result.Wire(), result.Moved)
 		}
 	}
 }
@@ -37,9 +37,19 @@ func TestWireIsTheCountOfTheSystem(t *testing.T) {
 func TestWireIsUnknownWhenOneConnectionNeverCame(t *testing.T) {
 	t.Parallel()
 
-	known := ndt7.Result{Bytes: 1, Wire: 100}
-	unknown := ndt7.Result{Bytes: 1, Wire: record.Unknown}
+	known := ndt7.Result{Bytes: 1, WireRx: 90, WireTx: 10}
+	unknown := ndt7.Result{Bytes: 1, WireRx: record.Unknown, WireTx: record.Unknown}
 
-	is(t, "both known", ndt7.Combine([]ndt7.Result{known, known}).Wire, int64(200))
-	is(t, "one unknown", ndt7.Combine([]ndt7.Result{known, unknown}).Wire, int64(record.Unknown))
+	is(t, "both known", ndt7.Combine([]ndt7.Result{known, known}).Wire(), int64(200))
+	is(t, "one unknown", ndt7.Combine([]ndt7.Result{known, unknown}).Wire(), int64(record.Unknown))
+}
+
+func TestTheAddressOfTheConnectionThatWasMadeIsSaid(t *testing.T) {
+	t.Parallel()
+
+	_, target := startServer(t, ndt7.ServerConfig{})
+
+	result, err := ndt7.NewMeter().Download(t.Context(), target.Download, ndt7.Options{Seconds: 1, MaxBytes: 1 << 40, Connections: 1})
+	noError(t, err)
+	is(t, "a server on this computer is private", result.Private, true)
 }

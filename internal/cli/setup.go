@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umpty/slowproof/internal/judge"
 	"github.com/umpty/slowproof/internal/measure"
 	"github.com/umpty/slowproof/internal/ndt7"
 	"github.com/umpty/slowproof/internal/record"
@@ -100,8 +101,30 @@ func showContract(ctx context.Context, opened *store.Store, env *Environment) er
 	outf(env.Stdout, "Download  %s Mbit/s (maximum / normal / minimum)\n", triple(current.Down))
 	outf(env.Stdout, "Upload    %s Mbit/s\n", triple(current.Up))
 	useLines(env, current, &settings)
+	portLines(ctx, env, current)
 
 	return nil
+}
+
+// portLines says at once when the port of this computer cannot show a normal speed of the contract, so that nobody
+// finds out only in a report after weeks that no run can count.
+func portLines(ctx context.Context, env *Environment, current *record.Contract) {
+	if env.Machine == nil {
+		return
+	}
+
+	link := env.Machine.Link(ctx, env.Machine.Default(ctx))
+	if link.Kind != record.LinkEthernet || link.Mbit <= 0 {
+		return
+	}
+
+	port := judge.PortPayloadKbit(link.Mbit)
+	if port >= current.Down.Normal && port >= current.Up.Normal {
+		return
+	}
+
+	outf(env.Stdout, "Note: the cable port of this computer (%d Mbit/s) shows at most %s Mbit/s of payload, which is less than the normal speed of the contract. No test over this port can count.\n",
+		link.Mbit, record.FormatMbit(port))
 }
 
 func triple(speeds record.Speeds) string {

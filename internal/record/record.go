@@ -46,6 +46,10 @@ type Surroundings struct {
 	IdleAfterTx int64
 	ForeignDown int64
 	ForeignUp   int64
+	// ForeignDownOpp is the traffic of other programs in the other direction (sent) during the download test, and
+	// ForeignUpOpp the traffic received during the upload test. They are 0 where the system gives no count.
+	ForeignDownOpp int64
+	ForeignUpOpp   int64
 	// OwnDown and OwnUp are what the system counted for the connections of the test itself, and record.Unknown when it
 	// does not say.
 	OwnDown int64

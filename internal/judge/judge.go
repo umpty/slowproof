@@ -205,7 +205,10 @@ func trafficReasons(found map[Reason]bool, run *record.Run, contract *record.Con
 		found[ReasonTraffic] = true
 	}
 
-	if around.ForeignDown > TrafficDuringLimit(contract.Down.Normal) || around.ForeignUp > TrafficDuringLimit(contract.Up.Normal) {
+	sameWay := around.ForeignDown > TrafficDuringLimit(contract.Down.Normal) || around.ForeignUp > TrafficDuringLimit(contract.Up.Normal)
+	otherWay := around.ForeignDownOpp > TrafficDuringLimit(contract.Up.Normal) || around.ForeignUpOpp > TrafficDuringLimit(contract.Down.Normal)
+
+	if sameWay || otherWay {
 		found[ReasonTrafficDuring] = true
 	}
 }
@@ -216,7 +219,8 @@ func trafficUnread(run *record.Run) bool {
 
 // unreadAfter says whether anything that a finished run should have read after the test, or during it, is missing.
 func unreadAfter(around *record.Surroundings) bool {
-	return around.IdleAfterRx < 0 || around.IdleAfterTx < 0 || around.ForeignDown < 0 || around.ForeignUp < 0
+	return around.IdleAfterRx < 0 || around.IdleAfterTx < 0 || around.ForeignDown < 0 || around.ForeignUp < 0 ||
+		around.ForeignDownOpp < 0 || around.ForeignUpOpp < 0
 }
 
 // TrafficLimit is the traffic of other programs, in bit/s, that a direction with this normal speed (kbit/s) can carry
