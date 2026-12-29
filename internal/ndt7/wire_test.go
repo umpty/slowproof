@@ -28,7 +28,9 @@ func TestWireIsTheCountOfTheSystem(t *testing.T) {
 			continue
 		}
 
-		if result.Wire() < result.Moved || result.Wire() > result.Moved*12/10 {
+		// The system also counts what arrived and was still in its buffers, unread, when the test stopped.
+		unread := int64(options.Connections) * 8 << 20
+		if result.Wire() < result.Moved || result.Wire() > result.Moved*12/10+unread {
 			t.Errorf("%s: the system counted %d for %d of payload", name, result.Wire(), result.Moved)
 		}
 	}

@@ -65,22 +65,31 @@ func run(ctx context.Context, arguments []string, env *Environment) error {
 		}
 
 		outcome, err := runner.Once(ctx, origin)
-		if outcome.Run != nil && !*quiet {
-			if current, contractErr := opened.Contract(ctx); contractErr == nil {
-				outln(env.Stdout, describeRun(outcome.Run, current))
-			}
-		}
 
+		var adviceErr error
 		if !*quiet {
-			reportOutcome(env, &outcome)
+			adviceErr = tell(ctx, opened, env, &outcome)
 		}
 
 		if err != nil {
 			return fmt.Errorf("measuring: %w", err)
 		}
 
-		return nil
+		return adviceErr
 	}())
+}
+
+// tell prints what this call did.
+func tell(ctx context.Context, opened *store.Store, env *Environment, outcome *measure.Outcome) error {
+	if outcome.Run != nil {
+		if current, err := opened.Contract(ctx); err == nil {
+			outln(env.Stdout, describeRun(outcome.Run, current))
+		}
+	}
+
+	reportOutcome(env, outcome)
+
+	return adviseOnTraffic(ctx, opened, env)
 }
 
 func reportOutcome(env *Environment, outcome *measure.Outcome) {
@@ -180,7 +189,11 @@ func status(ctx context.Context, arguments []string, env *Environment) error {
 
 		describeServer(ctx, env, &settings)
 
-		return showRecord(ctx, opened, &settings, env)
+		if err := showRecord(ctx, opened, &settings, env); err != nil {
+			return err
+		}
+
+		return adviseOnTraffic(ctx, opened, env)
 	}())
 }
 
@@ -215,4 +228,40 @@ func showRecord(ctx context.Context, opened *store.Store, settings *store.Settin
 	}
 
 	return nil
+}
+
+// adviseOnTraffic says, when most tests are lost to other traffic, how little of it this line allows.
+func adviseOnTraffic(ctx context.Context, opened *store.Store, env *Environment) error {
+	current, err := opened.Contract(ctx)
+	if errors.Is(err, store.ErrNoContract) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading the contract: %w", err)
+	}
+
+	runs, err := opened.Runs(ctx, "", "")
+	if err != nil {
+		return fmt.Errorf("reading the runs: %w", err)
+	}
+
+	if !judge.Crowded(runs, current) {
+		return nil
+	}
+
+	outf(env.Stdout, "Most tests are not counted because this computer has other traffic.\n"+
+		"Allowed on this line: %s Mbit/s received and %s Mbit/s sent in the seconds before and after a test, "+
+		"and beyond the test itself %s Mbit/s received and %s Mbit/s sent during it.\n"+
+		"Close programs that sync, back up, update or stream, or measure with another computer.\n",
+		limitText(judge.TrafficLimit(current.Down.Normal)), limitText(judge.TrafficLimit(current.Up.Normal)),
+		limitText(judge.TrafficDuringLimit(current.Down.Normal)), limitText(judge.TrafficDuringLimit(current.Up.Normal)))
+
+	return nil
+}
+
+func limitText(bps int64) string {
+	const bitsPerKbit = 1000
+
+	return record.FormatMbit(bps / bitsPerKbit)
 }

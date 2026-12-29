@@ -51,7 +51,7 @@ type clock struct{ now time.Time }
 
 func (c *clock) Now() time.Time { return c.now }
 
-type machine struct{}
+type machine struct{ syncing bool }
 
 func (machine) Link(context.Context, string) around.Link {
 	return around.Link{Kind: record.LinkEthernet, Mbit: 1000}
@@ -59,8 +59,13 @@ func (machine) Link(context.Context, string) around.Link {
 
 func (machine) Default(context.Context) string { return cardName }
 
-func (machine) Quiet(context.Context, string, time.Duration) (around.Delta, error) {
-	return around.Delta{Seconds: 1.5, RxBytes: 10, TxBytes: 10, CPU: 2}, nil
+func (m machine) Quiet(context.Context, string, time.Duration) (around.Delta, error) {
+	delta := around.Delta{Seconds: 1.5, RxBytes: 10, TxBytes: 10, CPU: 2}
+	if m.syncing {
+		delta.TxBytes = 10_000_000
+	}
+
+	return delta, nil
 }
 
 func (machine) Snapshot(context.Context, string) around.Snapshot {
