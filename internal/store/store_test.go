@@ -236,7 +236,7 @@ func fixtureRun() record.Run {
 		ContractID: 1, At: time.Date(2027, time.January, 15, 21, 30, 0, 0, time.FixedZone("", 3600)), PlannedAt: time.Date(2027, time.January, 15, 21, 5, 0, 0, time.FixedZone("", 3600)), Day: planned,
 		Origin: record.OriginPlan, State: record.StateRunning, ServerKind: record.ServerOwn, ServerHost: "example.test",
 		Connections: 1, Seconds: 6, RTTMillis: 12.5, DataBytes: 700,
-		Around: record.Surroundings{Link: record.LinkEthernet, LinkMbit: 1000, CPUBefore: 4.5, CPUDuring: record.Unknown, IdleRx: 5, IdleTx: 6, IdleAfterRx: 9, IdleAfterTx: 10, ForeignDown: 7, ForeignUp: 8},
+		Around: record.Surroundings{Link: record.LinkEthernet, LinkMbit: 1000, CPUBefore: 4.5, CPUDuring: record.Unknown, IdleRx: 5, IdleTx: 6, IdleAfterRx: 9, IdleAfterTx: 10, ForeignDown: 7, ForeignUp: 8, ForeignDownOpp: 11, ForeignUpOpp: 12, OwnDown: 13, OwnUp: 14, ServerPrivate: true},
 	}
 }
 
@@ -268,6 +268,11 @@ func TestRunsKeepEverything(t *testing.T) {
 	is(t, "rtt", got.RTTMillis, 12.5)
 	is(t, "planned moment", got.PlannedAt.Format("15:04"), "21:05")
 	is(t, "traffic after the test", got.Around.IdleAfterRx+got.Around.IdleAfterTx, 19)
+	is(t, "traffic of the other way in the download test", got.Around.ForeignDownOpp, 11)
+	is(t, "traffic of the other way in the upload test", got.Around.ForeignUpOpp, 12)
+	is(t, "own count of the download", got.Around.OwnDown, 13)
+	is(t, "own count of the upload", got.Around.OwnUp, 14)
+	is(t, "private server", got.Around.ServerPrivate, true)
 }
 
 func TestDataAndRunsAreCountedPerPeriod(t *testing.T) {
