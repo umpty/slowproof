@@ -69,6 +69,8 @@ loginctl enable-linger "$USER"
 
 The timer of a user stops when the user logs out, unless linger is on. A planned test that was missed is recorded as "slowproof was not running". When the program is a link that survives updates, `--program /path/to/link` writes that path and not the place the link points to.
 
+Look with `slowproof status` after a day. A test counts only when this computer does next to nothing else on the line: before and after a test at most 5 % of the normal speed (at least 0.1 Mbit/s) in each direction, and during it 10 % beyond the test itself. On a slow line a program that syncs, backs up, updates or streams is enough to lose nearly every test. When most of the latest tests are lost that way, `status` and `run` say so, with what this line allows. A timer runs `run --quiet`, which says nothing.
+
 On macOS:
 
 ```sh
