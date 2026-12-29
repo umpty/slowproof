@@ -317,7 +317,7 @@ func notMeasured(contract *record.Contract, settings *store.Settings, origin rec
 		Around: record.Surroundings{
 			Link: record.LinkUnknown, CPUBefore: record.Unknown, CPUDuring: record.Unknown,
 			IdleRx: record.Unknown, IdleTx: record.Unknown, IdleAfterRx: record.Unknown, IdleAfterTx: record.Unknown, ForeignDown: record.Unknown, ForeignUp: record.Unknown,
-			OwnDown: record.Unknown, OwnUp: record.Unknown,
+			OwnDown: record.Unknown, OwnUp: record.Unknown, ForeignDownOpp: record.Unknown, ForeignUpOpp: record.Unknown,
 		},
 	}
 }

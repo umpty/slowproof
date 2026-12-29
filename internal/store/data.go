@@ -210,7 +210,7 @@ func (store *Store) MarkSlot(ctx context.Context, slot Slot, state string) (bool
 
 const runColumns = "id, contract_id, at, planned_at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, " +
 	"down_bps, up_bps, down_bytes, up_bytes, data_bytes, rtt_ms, link, link_mbit, cpu_before, cpu_during, " +
-	"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up, own_down, own_up, server_private"
+	"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up, own_down, own_up, server_private, foreign_down_opp, foreign_up_opp"
 
 func planned(run *record.Run) int64 {
 	if run.PlannedAt.IsZero() {
@@ -229,7 +229,7 @@ func runValues(run *record.Run) []any {
 		run.ServerKind, run.ServerHost, run.Connections, run.Seconds, run.DownBps, run.UpBps, run.DownBytes, run.UpBytes,
 		run.DataBytes, run.RTTMillis, string(around.Link), around.LinkMbit, around.CPUBefore, around.CPUDuring,
 		around.IdleRx, around.IdleTx, around.IdleAfterRx, around.IdleAfterTx, around.ForeignDown, around.ForeignUp,
-		around.OwnDown, around.OwnUp, around.ServerPrivate,
+		around.OwnDown, around.OwnUp, around.ServerPrivate, around.ForeignDownOpp, around.ForeignUpOpp,
 	}
 }
 
@@ -238,7 +238,7 @@ func (store *Store) AddRun(ctx context.Context, run *record.Run) error {
 	result, err := store.db.ExecContext(ctx,
 		"INSERT INTO run (contract_id, at, planned_at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, "+
 			"down_bps, up_bps, down_bytes, up_bytes, data_bytes, rtt_ms, link, link_mbit, cpu_before, cpu_during, "+
-			"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up, own_down, own_up, server_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up, own_down, own_up, server_private, foreign_down_opp, foreign_up_opp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		runValues(run)...)
 	if err != nil {
 		return fmt.Errorf("storing a run: %w", err)
@@ -256,7 +256,7 @@ func (store *Store) UpdateRun(ctx context.Context, run *record.Run) error {
 	_, err := store.db.ExecContext(ctx,
 		"UPDATE run SET contract_id = ?, at = ?, planned_at = ?, utc_offset = ?, day = ?, origin = ?, state = ?, reason = ?, detail = ?, server_kind = ?, "+
 			"server_host = ?, connections = ?, seconds = ?, down_bps = ?, up_bps = ?, down_bytes = ?, up_bytes = ?, data_bytes = ?, "+
-			"rtt_ms = ?, link = ?, link_mbit = ?, cpu_before = ?, cpu_during = ?, idle_rx = ?, idle_tx = ?, idle_after_rx = ?, idle_after_tx = ?, foreign_down = ?, foreign_up = ?, own_down = ?, own_up = ?, server_private = ? "+
+			"rtt_ms = ?, link = ?, link_mbit = ?, cpu_before = ?, cpu_during = ?, idle_rx = ?, idle_tx = ?, idle_after_rx = ?, idle_after_tx = ?, foreign_down = ?, foreign_up = ?, own_down = ?, own_up = ?, server_private = ?, foreign_down_opp = ?, foreign_up_opp = ? "+
 			"WHERE id = ?",
 		append(runValues(run), run.ID)...)
 	if err != nil {
@@ -307,7 +307,7 @@ func (store *Store) Runs(ctx context.Context, first, last string) ([]record.Run,
 			&run.ServerKind, &run.ServerHost, &run.Connections, &run.Seconds, &run.DownBps, &run.UpBps, &run.DownBytes,
 			&run.UpBytes, &run.DataBytes, &run.RTTMillis, &ln, &run.Around.LinkMbit, &run.Around.CPUBefore,
 			&run.Around.CPUDuring, &run.Around.IdleRx, &run.Around.IdleTx, &run.Around.IdleAfterRx, &run.Around.IdleAfterTx, &run.Around.ForeignDown, &run.Around.ForeignUp,
-			&run.Around.OwnDown, &run.Around.OwnUp, &run.Around.ServerPrivate)
+			&run.Around.OwnDown, &run.Around.OwnUp, &run.Around.ServerPrivate, &run.Around.ForeignDownOpp, &run.Around.ForeignUpOpp)
 		if err != nil {
 			return nil, fmt.Errorf("reading the runs: %w", err)
 		}

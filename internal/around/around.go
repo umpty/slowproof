@@ -120,7 +120,7 @@ type Path struct {
 
 // Route finds the way to host:port. It asks the system which way it would send, by connecting a socket without
 // sending anything, so a route of a VPN with its own table or with half routes is seen. The address is the one the
-// name leads to, found at every call. The interface is empty when the way is not known.
+// name leads to, found at every call; when any of them is private the path is. The interface is empty when the way is not known.
 func Route(ctx context.Context, remote string) Path {
 	host, port, err := net.SplitHostPort(remote)
 	if err != nil {
@@ -134,11 +134,11 @@ func Route(ctx context.Context, remote string) Path {
 
 	var path Path
 
-	for position, address := range addresses {
-		if position == 0 {
-			path.Private = Local(address)
-		}
+	for _, address := range addresses {
+		path.Private = path.Private || Local(address)
+	}
 
+	for _, address := range addresses {
 		conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(address.String(), port))
 		if err != nil {
 			continue
@@ -152,7 +152,9 @@ func Route(ctx context.Context, remote string) Path {
 		}
 
 		if found, isLoopback := interfaceOf(local.Addr()); found != "" {
-			return Path{Iface: found, Loopback: isLoopback, Private: Local(address)}
+			path.Iface, path.Loopback = found, isLoopback
+
+			return path
 		}
 	}
 

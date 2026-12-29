@@ -24,27 +24,28 @@ func TestHowMuchOtherTrafficCanStayUnseenIsStatedBesideTheCountedResults(t *test
 	t.Parallel()
 
 	without := renderWith(t, results(800_000_000, 6), contract(), judge.Outside{}, &report.Options{Lang: "en"})
-	contains(t, "download", without, "can stay unseen up to about 400 Mbit/s (50 % of the normal speed of this line)")
-	contains(t, "upload", without, "can stay unseen up to about 40 Mbit/s (50 % of the normal speed of this line)")
+	contains(t, "download", without, "During a download test, other traffic of this computer can stay unseen, on average over the test, up to about 400 Mbit/s received (50 % of the normal download speed) and up to about 80 Mbit/s sent (100 % of the normal upload speed)")
+	contains(t, "upload", without, "During an upload test, other traffic of this computer can stay unseen, on average over the test, up to about 40 Mbit/s sent (50 % of the normal upload speed) and up to about 800 Mbit/s received (100 % of the normal download speed)")
 	contains(t, "rule", without, "plus 40 % (headers")
 
 	with := renderWith(t, counted(results(800_000_000, 6)), contract(), judge.Outside{}, &report.Options{Lang: "en"})
-	contains(t, "download", with, "can stay unseen up to about 120 Mbit/s (15 % of the normal speed of this line)")
-	contains(t, "upload", with, "can stay unseen up to about 12 Mbit/s (15 % of the normal speed of this line)")
+	contains(t, "download", with, "up to about 120 Mbit/s received (15 % of the normal download speed) and up to about 8 Mbit/s sent (10 % of the normal upload speed)")
+	contains(t, "upload", with, "up to about 12 Mbit/s sent (15 % of the normal upload speed) and up to about 80 Mbit/s received (10 % of the normal download speed)")
 	contains(t, "rule", with, "what the system counted for the connections of the test itself")
-	contains(t, "rule", with, "plus 5 %, plus 10 % of the normal speed")
+	contains(t, "rule", with, "in each direction apart")
+	contains(t, "rule", with, "plus 5 %, plus 10 % of the normal speed of that direction")
 
 	mixed := counted(results(800_000_000, 6))
 	mixed[0].Around.OwnDown = record.Unknown
-	contains(t, "one run without the count", renderWith(t, mixed, contract(), judge.Outside{}, &report.Options{Lang: "en"}), "(50 % of the normal speed")
+	contains(t, "one run without the count", renderWith(t, mixed, contract(), judge.Outside{}, &report.Options{Lang: "en"}), "(50 % of the normal download speed)")
 }
 
 func TestTheSameIsSaidInEveryLanguage(t *testing.T) {
 	t.Parallel()
 
 	for lang, want := range map[string]string{
-		"nl": "onopgemerkt blijven tot ongeveer 120 Mbit/s (15 % van de normale snelheid van deze lijn)",
-		"de": "bis etwa 120 Mbit/s (15 % der normalen Geschwindigkeit dieser Leitung) unbemerkt bleiben",
+		"nl": "gemiddeld over de test, tot ongeveer 120 Mbit/s ontvangen (15 % van de normale downloadsnelheid) en tot ongeveer 8 Mbit/s verstuurd (10 % van de normale uploadsnelheid)",
+		"de": "im Durchschnitt über den Test, bis etwa 120 Mbit/s empfangen (15 % der normalen Download-Geschwindigkeit) und bis etwa 8 Mbit/s gesendet (10 % der normalen Upload-Geschwindigkeit) unbemerkt bleiben",
 	} {
 		contains(t, lang, renderWith(t, counted(results(800_000_000, 6)), contract(), judge.Outside{}, &report.Options{Lang: lang}), want)
 	}

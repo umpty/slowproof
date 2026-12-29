@@ -46,9 +46,11 @@ type Result struct {
 	Bps int64
 	// Moved is what was sent or received at this side, which is what the data limit counts.
 	Moved int64
-	// Wire is what the system counted for the connections of the test, resent packets and headers included. It is
-	// record.Unknown when the system does not say.
-	Wire    int64
+	// WireRx and WireTx are what the system counted that the connections of the test received and sent, resent packets
+	// and headers included. They are record.Unknown when the system does not say.
+	WireRx, WireTx int64
+	// Private says that a connection of the test went to this computer or to a private network.
+	Private bool
 	Elapsed time.Duration
 }
 
@@ -71,7 +73,11 @@ func NewMeter() *Meter {
 }
 
 // RTT is the shortest time of a few TCP connections to the server. Nothing is sent over them.
-func (*Meter) RTT(ctx context.Context, raw string) (time.Duration, error) {
+func (meter *Meter) RTT(ctx context.Context, raw string) (time.Duration, error) {
+	return meter.connectTime(ctx, raw, time.Since)
+}
+
+func (*Meter) connectTime(ctx context.Context, raw string, since func(time.Time) time.Duration) (time.Duration, error) {
 	address, err := CheckAddress(raw)
 	if err != nil {
 		return 0, err
@@ -94,7 +100,7 @@ func (*Meter) RTT(ctx context.Context, raw string) (time.Duration, error) {
 			continue
 		}
 
-		took := time.Since(started)
+		took := since(started)
 
 		if err := conn.Close(); err != nil {
 			last = err
@@ -156,10 +162,12 @@ func parallel(ctx context.Context, address string, options Options, one phase) (
 // from the first start to the last end: connections that stop early must not leave their share of the line to the
 // others and be counted again.
 func Combine(results []Result) Result {
-	total := Result{Wire: 0}
+	total := Result{}
 
 	for _, result := range results {
-		total.Wire = addWire(total.Wire, result.Wire)
+		total.WireRx = addWire(total.WireRx, result.WireRx)
+		total.WireTx = addWire(total.WireTx, result.WireTx)
+		total.Private = total.Private || result.Private
 		total.Bytes += result.Bytes
 		total.Moved += result.Moved
 		total.Elapsed = max(total.Elapsed, result.Elapsed)
@@ -170,6 +178,15 @@ func Combine(results []Result) Result {
 	}
 
 	return total
+}
+
+// Wire is what the system counted for the connections, both ways, or record.Unknown.
+func (result Result) Wire() int64 {
+	if result.WireRx <= 0 || result.WireTx <= 0 {
+		return record.Unknown
+	}
+
+	return result.WireRx + result.WireTx
 }
 
 func addWire(sum, wire int64) int64 {
@@ -223,7 +240,7 @@ func (meter *Meter) downloadOne(ctx context.Context, address string, options Opt
 
 	conn, err := meter.dial(ctx, address)
 	if err != nil {
-		return Result{Wire: record.Unknown}, err
+		return Result{WireRx: record.Unknown, WireTx: record.Unknown}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(options.Seconds)*time.Second+closeGrace)
@@ -284,7 +301,8 @@ func closeNow(conn *websocket.Conn) {
 }
 
 func finish(bytes int64, elapsed time.Duration, moved int64, counter *wire) Result {
-	result := Result{Bytes: bytes, Elapsed: elapsed, Moved: moved, Wire: unknownWire(counter)}
+	result := Result{Bytes: bytes, Elapsed: elapsed, Moved: moved}
+	counter.fill(&result)
 
 	if elapsed > 0 {
 		result.Bps = int64(float64(bytes) * bitsPerByte * float64(time.Second) / float64(elapsed))
@@ -334,7 +352,7 @@ func (meter *Meter) uploadOne(ctx context.Context, address string, options Optio
 
 	conn, err := meter.dial(ctx, address)
 	if err != nil {
-		return Result{Wire: record.Unknown}, err
+		return Result{WireRx: record.Unknown, WireTx: record.Unknown}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(options.Seconds)*time.Second+2*closeGrace)
