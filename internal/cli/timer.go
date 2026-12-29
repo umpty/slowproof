@@ -10,18 +10,20 @@ import (
 	"github.com/umpty/slowproof/internal/timer"
 )
 
-const timerUsage = `usage: slowproof timer systemd|launchd|cron [--timer] [--db file]
+const timerUsage = `usage: slowproof timer systemd|launchd|cron [--timer] [--program file] [--db file]
 
 Prints the file that makes the system call slowproof run every quarter of an hour. It installs nothing.
 
   systemd   the service; with --timer the timer that calls it
   launchd   the property list of a launch agent
   cron      one line for a crontab
+  --program the program the calls start, when it is not where this one runs from: a link that survives an update
   --db      the database file the calls use, when it is not the usual one
 
 Exit codes: 0 success, 1 failure, 2 wrong usage.
 
 Example, systemd as a user:
+  mkdir -p ~/.config/systemd/user
   slowproof timer systemd > ~/.config/systemd/user/slowproof.service
   slowproof timer systemd --timer > ~/.config/systemd/user/slowproof.timer
   systemctl --user enable --now slowproof.timer
@@ -42,9 +44,16 @@ func timerCommand(_ context.Context, arguments []string, env *Environment) error
 	set := flags("timer")
 	onlyTimer := set.Bool("timer", false, "")
 	path := set.String("db", "", "")
+	program := set.String("program", "", "")
 
 	if err := parse(set, arguments[1:], timerUsage, env); err != nil {
 		return err
+	}
+
+	if *program != "" {
+		changed := *env
+		changed.Executable = *program
+		env = &changed
 	}
 
 	if *onlyTimer {

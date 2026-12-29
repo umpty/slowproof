@@ -21,7 +21,7 @@ const (
 // CSVHeader names the columns of the table with every measurement.
 func CSVHeader() []string {
 	return []string{
-		"time", columnDay, "origin", "state", "group", "set_aside_reasons", "cause", "download_mbit", "upload_mbit",
+		"time", "planned_time", columnDay, "origin", "state", "group", "set_aside_reasons", "cause", "download_mbit", "upload_mbit",
 		"download_bytes", "upload_bytes", "data_bytes", "rtt_ms", "seconds", "connections", "server_kind", ColumnServerHost,
 		"link", "link_mbit", "cpu_before_percent", "cpu_during_percent", "idle_rx_mbit", "idle_tx_mbit", "idle_after_rx_mbit", "idle_after_tx_mbit",
 		"foreign_down_mbit", "foreign_up_mbit", "contract",
@@ -52,7 +52,7 @@ func CSV(out io.Writer, runs []record.Run, contracts map[int64]*record.Contract,
 
 		around := run.Around
 		fields := []string{
-			run.At.Format(time.RFC3339), run.Day, string(run.Origin), string(run.State), string(verdict.Group),
+			run.At.Format(time.RFC3339), plannedText(run), run.Day, string(run.Origin), string(run.State), string(verdict.Group),
 			strings.Join(reasons, " "), run.Reason, speed(run.DownBps, run.State), speed(run.UpBps, run.State),
 			number(run.DownBytes), number(run.UpBytes), number(run.DataBytes), decimal(run.RTTMillis), number(int64(run.Seconds)),
 			number(int64(run.Connections)), run.ServerKind, host, string(around.Link), unknownInt(int64(around.LinkMbit)),
@@ -125,4 +125,12 @@ func safeCell(text string) string {
 	}
 
 	return text
+}
+
+func plannedText(run *record.Run) string {
+	if run.PlannedAt.IsZero() {
+		return ""
+	}
+
+	return run.PlannedAt.Format(time.RFC3339)
 }

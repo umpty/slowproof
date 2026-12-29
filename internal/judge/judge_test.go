@@ -12,10 +12,9 @@ import (
 
 func contract() *record.Contract {
 	return &record.Contract{
-		ID:           1,
-		Down:         record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
-		Up:           record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
-		SharePercent: 94,
+		ID:   1,
+		Down: record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
+		Up:   record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
 	}
 }
 
@@ -52,10 +51,7 @@ func TestEveryDisturbanceSetsARunAside(t *testing.T) {
 		{"cpu busy before", func(a *record.Surroundings) { a.CPUBefore = 50 }, judge.ReasonCPUBusy},
 		{"cpu busy during", func(a *record.Surroundings) { a.CPUDuring = 70 }, judge.ReasonCPUBusy},
 		{"cpu unknown", func(a *record.Surroundings) { a.CPUBefore = record.Unknown }, judge.ReasonCPUUnknown},
-		{"download in the background", func(a *record.Surroundings) { a.IdleRx = 40_000_001 }, judge.ReasonTraffic},
-		{"upload in the background", func(a *record.Surroundings) { a.IdleTx = 4_000_001 }, judge.ReasonTraffic},
-		{"download after the test", func(a *record.Surroundings) { a.IdleAfterRx = 40_000_001 }, judge.ReasonTraffic},
-		{"upload after the test", func(a *record.Surroundings) { a.IdleAfterTx = 4_000_001 }, judge.ReasonTraffic},
+		{"traffic during the test unknown", func(a *record.Surroundings) { a.ForeignUp = record.Unknown }, judge.ReasonTrafficUnknown},
 		{"traffic after the test unknown", func(a *record.Surroundings) { a.IdleAfterRx = record.Unknown }, judge.ReasonTrafficUnknown},
 		{"traffic unknown", func(a *record.Surroundings) { a.IdleRx = record.Unknown }, judge.ReasonTrafficUnknown},
 	} {
@@ -102,14 +98,57 @@ func TestSpeedNeverDecidesTheGroup(t *testing.T) {
 	}
 }
 
-func TestTrafficDuringTheTestNeverDecides(t *testing.T) {
+func TestTrafficBeyondTheAllowanceHasItsOwnGroup(t *testing.T) {
 	t.Parallel()
 
-	run := quiet()
-	run.Around.ForeignDown, run.Around.ForeignUp = 900_000_000, 900_000_000
+	for name, change := range map[string]func(*record.Surroundings){
+		"during the download": func(a *record.Surroundings) { a.ForeignDown = 80_000_001 },
+		"during the upload":   func(a *record.Surroundings) { a.ForeignUp = 8_000_001 },
+		"before the test":     func(a *record.Surroundings) { a.IdleRx = 40_000_001 },
+	} {
+		run := quiet()
+		change(&run.Around)
 
-	if verdict := judge.Judge(&run, contract()); verdict.Group != judge.GroupCounted {
-		t.Errorf("resent packets and other traffic during the test set a run aside: %+v", verdict)
+		verdict := judge.Judge(&run, contract())
+		is(t, name+": group", verdict.Group, judge.GroupOtherTraffic)
+		is(t, name+": a reason", len(verdict.Reasons), 1)
+	}
+
+	run := quiet()
+	run.Around.ForeignDown = 80_000_000
+
+	is(t, "at the limit of the allowance", judge.Judge(&run, contract()).Group, judge.GroupCounted)
+
+	run.Around.ForeignDown, run.Around.Link = 900_000_000, record.LinkWiFi
+	is(t, "traffic and Wi-Fi cannot be told apart", judge.Judge(&run, contract()).Group, judge.GroupSetAside)
+}
+
+func TestPortThatCannotShowTheUploadIsSetAside(t *testing.T) {
+	t.Parallel()
+
+	slowUp := &record.Contract{ID: 1, Down: record.Speeds{Max: 100_000, Normal: 50_000, Min: 30_000}, Up: record.Speeds{Max: 100_000, Normal: 80_000, Min: 30_000}}
+	run := quiet()
+	run.Around.LinkMbit = 70
+
+	verdict := judge.Judge(&run, slowUp)
+	is(t, "group", verdict.Group, judge.GroupSetAside)
+	is(t, "reason", verdict.Primary(), judge.ReasonLinkSlow)
+
+	run.Around.LinkMbit = 86
+	is(t, "a port that can show both", judge.Judge(&run, slowUp).Group, judge.GroupCounted)
+}
+
+func TestServerInTheHomeIsNotTheConnection(t *testing.T) {
+	t.Parallel()
+
+	for host, want := range map[string]judge.Group{
+		"10.1.2.3": judge.GroupSetAside, "192.168.1.5": judge.GroupSetAside, "127.0.0.1": judge.GroupSetAside, "169.254.1.1": judge.GroupSetAside,
+		"localhost": judge.GroupSetAside, "198.51.100.7": judge.GroupCounted, "": judge.GroupCounted, "test.example.org": judge.GroupCounted,
+	} {
+		run := quiet()
+		run.ServerHost = host
+
+		is(t, "server "+host, judge.Judge(&run, contract()).Group, want)
 	}
 }
 
@@ -359,4 +398,33 @@ func TestWilsonIntervalIsWideForFewResults(t *testing.T) {
 	if got := judge.Mbit(811_340_000); got != 811.3 {
 		t.Errorf("got %v", got)
 	}
+}
+
+func TestAResultAtThePromisedSpeedReachesItAndOneBelowDoesNot(t *testing.T) {
+	t.Parallel()
+
+	runs := []record.Run{runAt("2027-01-01", 8, 800_000_000), runAt("2027-01-02", 8, 799_999_999), runAt("2027-01-03", 8, 600_000_000), runAt("2027-01-04", 8, 599_999_999)}
+	down := judge.Summarize(runs, contract()).CountedDown
+
+	is(t, "at least normal", down.AtLeastNormal, 1)
+	is(t, "at least minimum", down.AtLeastMin, 3)
+	is(t, "days below the minimum", down.BelowMinDays, 1)
+}
+
+func TestHoursAreLocalHours(t *testing.T) {
+	t.Parallel()
+
+	run := runAt("2027-01-01", 18, 300_000_000)
+	run.At = time.Date(2027, time.January, 1, 21, 0, 0, 0, time.FixedZone("", 3*3600))
+
+	down := judge.Summarize([]record.Run{run}, contract()).CountedDown
+	is(t, "local hour", down.Hours[21].N, 1)
+	is(t, "utc hour", down.Hours[18].N, 0)
+}
+
+func TestPortSpeedIsAFixedShare(t *testing.T) {
+	t.Parallel()
+
+	is(t, "a gigabit port", judge.PortPayloadKbit(1000), 940_000)
+	is(t, "the promise itself is the payload", judge.Bps(800_000), 800_000_000)
 }

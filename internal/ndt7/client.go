@@ -3,6 +3,7 @@ package ndt7
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,16 +144,26 @@ func parallel(ctx context.Context, address string, options Options, one phase) (
 		err = fmt.Errorf("testing: %w", err)
 	}
 
+	return Combine(results), err
+}
+
+// Combine makes one result of the connections of one direction. The speed is all the bytes divided by the one time
+// from the first start to the last end: connections that stop early must not leave their share of the line to the
+// others and be counted again.
+func Combine(results []Result) Result {
 	var total Result
 
 	for _, result := range results {
 		total.Bytes += result.Bytes
-		total.Bps += result.Bps
 		total.Moved += result.Moved
 		total.Elapsed = max(total.Elapsed, result.Elapsed)
 	}
 
-	return total, err
+	if total.Elapsed > 0 {
+		total.Bps = int64(float64(total.Bytes) * bitsPerByte * float64(time.Second) / float64(total.Elapsed))
+	}
+
+	return total
 }
 
 func (meter *Meter) dial(ctx context.Context, address string) (*websocket.Conn, error) {
@@ -379,8 +390,12 @@ func listen(ctx context.Context, conn *websocket.Conn, report *lastReport) error
 		}
 
 		var measurement Measurement
-		if json.Unmarshal(data, &measurement) == nil && measurement.AppInfo != nil && measurement.AppInfo.ElapsedTime > 0 {
-			report.set(*measurement.AppInfo)
+		if json.Unmarshal(data, &measurement) != nil {
+			continue
+		}
+
+		if info, ok := measurement.Counted(); ok {
+			report.set(info)
 		}
 	}
 }
@@ -400,12 +415,15 @@ func Reason(err error) string {
 
 func networkReason(err error) string {
 	var (
-		dnsError *net.DNSError
-		netError net.Error
-		opError  *net.OpError
+		certError *tls.CertificateVerificationError
+		dnsError  *net.DNSError
+		netError  net.Error
+		opError   *net.OpError
 	)
 
 	switch {
+	case errors.As(err, &certError):
+		return record.ReasonProtocol
 	case errors.As(err, &dnsError):
 		return record.ReasonDNS
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):

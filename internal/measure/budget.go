@@ -52,7 +52,7 @@ const MLabPerDay = 4
 // Estimate works out the use of data for a contract and settings.
 func Estimate(contract *record.Contract, settings *store.Settings) Use {
 	seconds := int64(settings.Seconds)
-	normal := (contract.Down.Normal + contract.Up.Normal) * bitsPerKbit * int64(contract.SharePercent) / percent * seconds / bitsPerByte
+	normal := (contract.Down.Normal + contract.Up.Normal) * bitsPerKbit * seconds / bitsPerByte
 	worst := Cap(contract.Down, settings.Seconds) + Cap(contract.Up, settings.Seconds)
 	perDay := int64(PerDay(settings))
 

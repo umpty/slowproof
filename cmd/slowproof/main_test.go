@@ -96,7 +96,7 @@ func TestSetupAndReportThroughTheBinary(t *testing.T) {
 
 	for _, arguments := range [][]string{
 		{commandContract, "--down", "1000/800/600", "--up", "100/80/50"},
-		{"server", "--url", "ws://127.0.0.1:9"},
+		{"server", "--url", "wss://198.51.100.9:8080"},
 		{"status"},
 	} {
 		if stdout, stderr, code := call(arguments...); code != 0 {

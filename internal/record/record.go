@@ -10,13 +10,12 @@ type Speeds struct {
 	Min    int64
 }
 
-// Contract is what the provider promised, and how much of the line speed an application sees.
+// Contract is what the provider promised. The speeds are taken as the speed of the payload, as the guidance of BEREC asks.
 type Contract struct {
-	ID           int64
-	SetAt        time.Time
-	Down         Speeds
-	Up           Speeds
-	SharePercent int
+	ID    int64
+	SetAt time.Time
+	Down  Speeds
+	Up    Speeds
 }
 
 // Link is the kind of connection between this computer and the network.
@@ -82,6 +81,8 @@ const (
 	ReasonAborted       = "aborted"
 	ReasonProtocol      = "protocol"
 	ReasonServerUnknown = "no_server"
+	ReasonUnreachable   = "server_unreachable"
+	ReasonServerLocal   = "server_local"
 )
 
 // Server kinds.
@@ -92,9 +93,11 @@ const (
 
 // Run is one planned or requested measurement, whatever came of it.
 type Run struct {
-	ID          int64
-	ContractID  int64
+	ID         int64
+	ContractID int64
+	// At is the moment the test really began. PlannedAt is the moment it was planned for, and zero for a run that was asked for.
 	At          time.Time
+	PlannedAt   time.Time
 	Day         string
 	Origin      Origin
 	State       State

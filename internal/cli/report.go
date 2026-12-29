@@ -76,10 +76,12 @@ func reportCommand(ctx context.Context, arguments []string, env *Environment) er
 	}
 
 	return closeAfter(opened, func() error {
-		runs, err := opened.Runs(ctx, chosen.from, chosen.to)
+		all, err := opened.Runs(ctx, "", "")
 		if err != nil {
 			return fmt.Errorf("reading the runs: %w", err)
 		}
+
+		runs, rest := splitPeriod(all, chosen.from, chosen.to)
 
 		contracts, err := opened.Contracts(ctx)
 		if err != nil {
@@ -92,6 +94,7 @@ func reportCommand(ctx context.Context, arguments []string, env *Environment) er
 		}
 
 		summary := judge.Summarize(runs, current)
+		summary.Outside = judge.OutsideOf(rest, contracts)
 		options := &report.Options{Lang: chosen.lang, IncludeServer: chosen.includeServer, Version: env.Version, Generated: env.Clock.Now()}
 
 		var page, rows bytes.Buffer
@@ -145,6 +148,20 @@ func checkDate(name, value string) error {
 	}
 
 	return nil
+}
+
+// splitPeriod separates the runs of the days from first to last, both included, from the rest of the record.
+func splitPeriod(all []record.Run, first, last string) (inside, outside []record.Run) {
+	for index := range all {
+		day := all[index].Day
+		if (first == "" || day >= first) && (last == "" || day <= last) {
+			inside = append(inside, all[index])
+		} else {
+			outside = append(outside, all[index])
+		}
+	}
+
+	return inside, outside
 }
 
 // oneContract finds the contract that all runs were made under.

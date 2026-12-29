@@ -25,11 +25,10 @@ type Options struct {
 }
 
 const (
-	percent      = 100
-	bitsPerMbit  = 1_000_000
-	rounding     = 0.5
-	nameColumn   = 10
-	reportOffset = 0
+	percent     = 100
+	rounding    = 0.5
+	nameColumn  = 10
+	bitsPerMbit = 1_000_000
 )
 
 type way int
@@ -57,17 +56,20 @@ type direction struct {
 type view struct {
 	Words      *Words
 	Lang       string
+	Intro      []string
 	Headline   []string
 	Period     string
 	Directions []direction
 	Groups     []row
 	Reasons    []row
+	Traffic    []row
 	Causes     []row
 	Rules      []string
 	Method     []string
 	Contents   []string
 	Footer     string
 	Failed     string
+	Style      template.CSS
 }
 
 // HTML writes the report.
@@ -83,17 +85,28 @@ func build(summary *judge.Summary, runs []record.Run, options *Options) *view {
 	text := words(options.Lang)
 	tally := &summary.Tally
 
-	made := &view{Words: text, Lang: text.Lang}
-	made.Period = fmt.Sprintf(text.Period, summary.FirstDay, summary.LastDay)
-	made.Headline = append(made.Headline, fmt.Sprintf(text.Headline, summary.Attempts, summary.Days,
-		tally.Group[judge.GroupFailed], tally.Group[judge.GroupSetAside], tally.Group[judge.GroupNotMeasured]))
+	made := &view{Words: text, Lang: text.Lang, Style: template.CSS(styleSource)}
+	made.Period = fmt.Sprintf(text.Period, text.Date(summary.FirstDay), text.Date(summary.LastDay))
+	made.Intro = []string{text.Notice, text.Proof}
+
+	if text.Regional != "" {
+		made.Intro = append(made.Intro, text.Regional)
+	}
+
+	made.Headline = append(made.Headline, fmt.Sprintf(text.Headline, summary.Attempts, summary.Days, tally.Group[judge.GroupFailed],
+		tally.Group[judge.GroupSetAside]+tally.Group[judge.GroupOtherTraffic], tally.Group[judge.GroupOtherTraffic], tally.Group[judge.GroupNotMeasured]))
 
 	if manual := tally.Group[judge.GroupManual]; manual > 0 {
 		made.Headline = append(made.Headline, fmt.Sprintf(text.Manual, manual))
 	}
 
+	if outside := &summary.Outside; outside.Runs > 0 {
+		made.Headline = append(made.Headline, fmt.Sprintf(text.Outside, outside.Runs, text.Date(outside.FirstDay), text.Date(outside.LastDay),
+			outside.Counted, outside.ReachedDown, outside.ReachedUp))
+	}
+
 	if tally.Group[judge.GroupFailed] > 0 {
-		made.Failed = fmt.Sprintf(text.Failedquiet, tally.Quiet, tally.Disturbed)
+		made.Failed = fmt.Sprintf(text.FailedQuiet, tally.Quiet, tally.Disturbed)
 	}
 
 	made.Directions = []direction{
@@ -102,23 +115,16 @@ func build(summary *judge.Summary, runs []record.Run, options *Options) *view {
 	}
 
 	made.Groups = groupRows(text, tally)
-	made.Reasons = reasonRows(text, tally)
+	made.Reasons = reasonRows(text, tally, judge.GroupSetAside)
+	made.Traffic = reasonRows(text, tally, judge.GroupOtherTraffic)
 	made.Causes = causeRows(text, tally)
-	made.Rules = ruleLines(text)
-	made.Method = methodLines(text, summary, runs, options)
+	facts := gather(summary, runs)
+	made.Rules = ruleLines(text, facts)
+	made.Method = methodLines(text, summary, facts, options)
 	made.Contents = describeContents(text, options)
-	made.Footer = fmt.Sprintf(text.Generated, options.Version, options.Generated.Format(time.DateOnly))
+	made.Footer = fmt.Sprintf(text.Generated, options.Version, text.Date(options.Generated.Format(time.DateOnly)))
 
 	return made
-}
-
-func mbit(bps int64) string {
-	value := judge.Mbit(bps)
-	if value == float64(int64(value)) {
-		return strconv.FormatInt(int64(value), 10)
-	}
-
-	return strconv.FormatFloat(value, 'f', 1, 64)
 }
 
 func describe(text *Words, name string, which way, summary *judge.Summary, runs []record.Run) direction {
@@ -129,23 +135,30 @@ func describe(text *Words, name string, which way, summary *judge.Summary, runs 
 		counted, aside, promised = &summary.CountedUp, &summary.AsideUp, contract.Up
 	}
 
-	share := contract.SharePercent
 	made := direction{Name: name}
+	levels := []struct {
+		name string
+		kbit int64
+		hits int
+	}{{text.Maximum, promised.Max, counted.AtLeastMax}, {text.Normal, promised.Normal, counted.AtLeastNormal}, {text.Minimum, promised.Min, counted.AtLeastMin}}
 
-	made.Table = []row{
-		{text.Promised, []string{record.FormatMbit(promised.Max), record.FormatMbit(promised.Normal), record.FormatMbit(promised.Min)}},
-		{text.Asseen, []string{mbit(judge.PayloadBps(promised.Max, share)), mbit(judge.PayloadBps(promised.Normal, share)), mbit(judge.PayloadBps(promised.Min, share))}},
-		{text.Reached, []string{share3(counted.AtLeastMax, counted.N), share3(counted.AtLeastNormal, counted.N), share3(counted.AtLeastMin, counted.N)}},
+	for _, level := range levels {
+		reached := share3(level.hits, counted.N)
+		if counted.PortKbit > 0 && counted.PortKbit < level.kbit {
+			reached = text.PortLimit
+		}
+
+		made.Table = append(made.Table, row{level.name, []string{text.Kbit(level.kbit), reached}})
 	}
 
 	made.Lines, made.NoneYet = countedLines(text, counted, &promised)
 
 	if aside.N > 0 {
-		made.Aside = fmt.Sprintf(text.Setasidespeed, mbit(aside.Lowest), mbit(aside.Median), mbit(aside.Highest), aside.N)
+		made.Aside = fmt.Sprintf(text.AsideSpeed, text.Mbit(aside.Lowest), text.Mbit(aside.Median), text.Mbit(aside.Highest), aside.N)
 	}
 
 	made.Chart = speedChart(text, runs, contract, which)
-	made.Hours = hourChart(text, counted, &promised, share)
+	made.Hours = hourChart(text, counted, &promised)
 
 	return made
 }
@@ -157,10 +170,10 @@ func countedLines(text *Words, counted *judge.Series, promised *record.Speeds) (
 
 	low, high := judge.Wilson(counted.AtLeastNormal, counted.N)
 	lines = []string{
-		fmt.Sprintf(text.Atleast, record.FormatMbit(promised.Normal), counted.AtLeastNormal, counted.N,
-			roundPercent(float64(counted.AtLeastNormal)/float64(counted.N)), roundPercent(low), roundPercent(high),
-			mbit(counted.Lowest), mbit(counted.Median)),
-		fmt.Sprintf(text.Below, record.FormatMbit(promised.Min), counted.BelowMinDays, counted.Days),
+		fmt.Sprintf(text.Atleast, text.Kbit(promised.Normal), counted.AtLeastNormal, counted.N,
+			strconv.Itoa(roundPercent(float64(counted.AtLeastNormal)/float64(counted.N))), strconv.Itoa(roundPercent(low)), strconv.Itoa(roundPercent(high)),
+			text.Mbit(counted.Lowest), text.Mbit(counted.Median)),
+		fmt.Sprintf(text.Below, text.Kbit(promised.Min), counted.BelowMinDays, counted.Days),
 	}
 
 	if counted.Window != nil {
@@ -184,8 +197,8 @@ func roundPercent(fraction float64) int {
 
 func groupRows(text *Words, tally *judge.Tally) []row {
 	names := map[judge.Group]string{
-		judge.GroupCounted: text.Counted, judge.GroupSetAside: text.Setaside, judge.GroupFailed: text.Failed,
-		judge.GroupNotMeasured: text.Notmeasured, judge.GroupManual: text.Manualgroup,
+		judge.GroupCounted: text.Counted, judge.GroupOtherTraffic: text.OtherTraffic, judge.GroupSetAside: text.Setaside,
+		judge.GroupFailed: text.Failed, judge.GroupNotMeasured: text.Notmeasured, judge.GroupManual: text.Manualgroup,
 	}
 
 	rows := make([]row, 0, len(names)+1)
@@ -196,11 +209,11 @@ func groupRows(text *Words, tally *judge.Tally) []row {
 	return append(rows, row{text.Total, []string{strconv.Itoa(tally.Sum())}})
 }
 
-func reasonRows(text *Words, tally *judge.Tally) []row {
+func reasonRows(text *Words, tally *judge.Tally, group judge.Group) []row {
 	var rows []row
 
 	for _, reason := range judge.Reasons() {
-		if count := tally.Reason[judge.GroupSetAside][reason]; count > 0 {
+		if count := tally.Reason[group][reason]; count > 0 {
 			rows = append(rows, row{text.Reasons[reason], []string{strconv.Itoa(count)}})
 		}
 	}
@@ -225,36 +238,32 @@ func causeRows(text *Words, tally *judge.Tally) []row {
 	return rows
 }
 
-func ruleLines(text *Words) []string {
-	return []string{
-		text.RuleLink,
-		fmt.Sprintf(text.RuleCPU, int(judge.CPUBeforeLimit), int(judge.CPUDuringLimit)),
-		fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, judge.TrafficFloorBps/bitsPerMbit),
-		text.RuleSpeed,
-	}
-}
-
-// facts is what the finished runs say about how they were made.
+// facts is what the counted runs say about how they were made.
 type facts struct {
-	connections int
-	seconds     int
-	kinds       map[string]bool
+	settings    map[[2]int]int
+	kinds       map[string]int
 	hosts       map[string]bool
 	rtts        []float64
+	single      bool
+	duringRead  bool
+	countedRuns int
 }
 
-func gather(runs []record.Run) *facts {
-	found := &facts{connections: 1, kinds: map[string]bool{}, hosts: map[string]bool{}}
+func gather(summary *judge.Summary, runs []record.Run) *facts {
+	found := &facts{settings: map[[2]int]int{}, kinds: map[string]int{}, hosts: map[string]bool{}, duringRead: true}
 
 	for index := range runs {
 		run := &runs[index]
-		if run.State != record.StateDone {
+		if judge.Judge(run, summary.Contract).Group != judge.GroupCounted {
 			continue
 		}
 
-		found.connections, found.seconds = run.Connections, run.Seconds
-		found.kinds[run.ServerKind] = true
+		found.countedRuns++
+		found.settings[[2]int{run.Connections, run.Seconds}]++
+		found.kinds[run.ServerKind]++
 		found.hosts[run.ServerHost] = true
+		found.single = found.single || run.Connections <= 1
+		found.duringRead = found.duringRead && run.Around.CPUDuring >= 0
 
 		if run.RTTMillis >= 0 {
 			found.rtts = append(found.rtts, run.RTTMillis)
@@ -264,14 +273,14 @@ func gather(runs []record.Run) *facts {
 	return found
 }
 
-func (found *facts) medianRTT() string {
+func (found *facts) medianRTT(text *Words) string {
 	if len(found.rtts) == 0 {
 		return "-"
 	}
 
 	slices.Sort(found.rtts)
 
-	return strconv.FormatFloat(found.rtts[len(found.rtts)/2], 'f', 0, 64)
+	return text.Num(found.rtts[len(found.rtts)/2], 0)
 }
 
 func (found *facts) hostNames() string {
@@ -288,24 +297,56 @@ func (found *facts) hostNames() string {
 	return strings.Join(names, ", ")
 }
 
-func methodLines(text *Words, summary *judge.Summary, runs []record.Run, options *Options) []string {
-	found := gather(runs)
-	lines := []string{fmt.Sprintf(text.Methodtext, found.connections, found.seconds, summary.Contract.SharePercent, found.medianRTT())}
+func ruleLines(text *Words, found *facts) []string {
+	processor := text.RuleCPUBefore
 
-	if found.connections <= 1 {
-		lines = append(lines, text.Singleconn)
+	lines := []string{text.RuleLink, text.RuleServer}
+
+	if found.duringRead {
+		processor = text.RuleCPU
+		lines = append(lines, fmt.Sprintf(processor, int(judge.CPUBeforeLimit), int(judge.CPUDuringLimit)))
+	} else {
+		lines = append(lines, fmt.Sprintf(processor, int(judge.CPUBeforeLimit)))
 	}
 
-	if found.kinds[record.ServerMLab] {
-		lines = append(lines, text.ServerMlab)
+	return append(lines,
+		fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, judge.TrafficFloorBps/bitsPerMbit),
+		fmt.Sprintf(text.RuleDuring, judge.AllowancePercent, judge.TrafficDuringPercent),
+		text.RuleSpeed)
+}
+
+func methodLines(text *Words, summary *judge.Summary, found *facts, options *Options) []string {
+	lines := []string{text.MethodBasis}
+
+	keys := make([][2]int, 0, len(found.settings))
+	for key := range found.settings {
+		keys = append(keys, key)
 	}
 
-	if found.kinds[record.ServerOwn] {
-		lines = append(lines, text.ServerOwn)
+	slices.SortFunc(keys, func(first, second [2]int) int { return found.settings[second] - found.settings[first] })
+
+	for _, key := range keys {
+		lines = append(lines, fmt.Sprintf(text.MethodRuns, found.settings[key], key[0], key[1]))
 	}
+
+	lines = append(lines, fmt.Sprintf(text.MethodRTT, found.medianRTT(text)))
+
+	if found.single {
+		lines = append(lines, text.SingleConn)
+	}
+
+	if count := found.kinds[record.ServerMLab]; count > 0 {
+		lines = append(lines, fmt.Sprintf(text.ServerMlab, count))
+	}
+
+	if count := found.kinds[record.ServerOwn]; count > 0 {
+		lines = append(lines, fmt.Sprintf(text.ServerOwn, count))
+	}
+
+	lines = append(lines, fmt.Sprintf(text.ServerHosts, len(found.hosts)))
 
 	if names := found.hostNames(); options.IncludeServer && names != "" {
-		lines = append(lines, fmt.Sprintf(text.ServerHost, names))
+		lines = append(lines, fmt.Sprintf(text.ServersMany, names))
 	}
 
 	return append(lines, text.Times, fmt.Sprintf(text.Data, record.FormatSize(summary.DataBytes)))
@@ -322,7 +363,7 @@ func describeContents(text *Words, options *Options) []string {
 
 // Lines is the short text for a terminal: the headline and, for each direction, what the counted results show.
 func Lines(summary *judge.Summary, runs []record.Run, options *Options) []string {
-	made := build(summary, runs, &Options{Lang: "en", Version: options.Version, Generated: options.Generated})
+	made := build(summary, runs, &Options{Lang: langEn, Version: options.Version, Generated: options.Generated})
 	lines := slices.Clone(made.Headline)
 
 	for index := range made.Directions {
@@ -348,7 +389,7 @@ func Lines(summary *judge.Summary, runs []record.Run, options *Options) []string
 
 // ContentLines says what the report holds, in English, for the terminal.
 func ContentLines(options *Options) []string {
-	return describeContents(words("en"), options)
+	return describeContents(words(langEn), options)
 }
 
 // EmptyTexts names the texts of a language that are empty. A language is finished when this is empty.
@@ -361,7 +402,7 @@ func EmptyTexts(lang string) []string {
 	for index := range text.NumField() {
 		field := text.Field(index)
 
-		if field.Kind() == reflect.String && field.String() == "" {
+		if field.Kind() == reflect.String && field.String() == "" && text.Type().Field(index).Name != "Regional" {
 			empty = append(empty, text.Type().Field(index).Name)
 		}
 	}
@@ -375,6 +416,7 @@ func EmptyTexts(lang string) []string {
 	for _, cause := range []string{
 		record.ReasonMissed, record.ReasonSlept, record.ReasonDataLimit, record.ReasonRefused, record.ReasonServerUnknown,
 		record.ReasonInterrupted, record.ReasonDNS, record.ReasonConnect, record.ReasonTimeout, record.ReasonAborted, record.ReasonProtocol,
+		record.ReasonUnreachable, record.ReasonServerLocal,
 	} {
 		if chosen.Causes[cause] == "" {
 			empty = append(empty, "cause "+cause)

@@ -36,7 +36,6 @@ const (
 	staleAfter = 10 * time.Minute
 	sleepSlack = 5 * time.Second
 	maxCatchUp = 400
-	foreignPct = 112
 	tokenLimit = 4096
 )
 
@@ -68,6 +67,8 @@ type Runner struct {
 	Tester  Tester
 	// Locate asks M-Lab for servers. It is only called when the user agreed.
 	Locate func(ctx context.Context) ([]ndt7.Target, error)
+	// Route names the interface that carries a connection to an address. It defaults to the answer of the system.
+	Route func(ctx context.Context, remote string) (name string, loopback bool)
 	// Idle is how long the computer is watched before a test.
 	Idle time.Duration
 }
@@ -266,7 +267,8 @@ func (runner *Runner) recordMissed(ctx context.Context, now time.Time, settings 
 			continue
 		}
 
-		run := notMeasured(contract, settings, record.OriginPlan, slot.At, record.ReasonMissed, "the computer was off or asleep at the planned moment")
+		run := notMeasured(contract, settings, record.OriginPlan, slot.At, record.ReasonMissed, "slowproof was not running at the planned moment")
+		run.PlannedAt = slot.At
 		if err := runner.Store.AddRun(ctx, run); err != nil {
 			return missed, fmt.Errorf("recording a planned test that was missed: %w", err)
 		}
@@ -319,8 +321,14 @@ func notMeasured(contract *record.Contract, settings *store.Settings, origin rec
 	}
 }
 
-func (runner *Runner) measure(ctx context.Context, settings *store.Settings, contract *record.Contract, origin record.Origin, at time.Time) (*record.Run, error) {
-	run := notMeasured(contract, settings, origin, at, "", "")
+// measure makes one run. The run is dated by the moment the test really began, and keeps the moment it was planned for.
+func (runner *Runner) measure(ctx context.Context, settings *store.Settings, contract *record.Contract, origin record.Origin, planned time.Time) (*record.Run, error) {
+	wallStart, monoStart := runner.Clock.Now().Round(0), time.Now()
+	run := notMeasured(contract, settings, origin, wallStart, "", "")
+
+	if origin == record.OriginPlan {
+		run.PlannedAt = planned
+	}
 
 	if blocked := runner.blocked(ctx, settings, contract, run); blocked != nil {
 		if origin == record.OriginManual {
@@ -332,7 +340,7 @@ func (runner *Runner) measure(ctx context.Context, settings *store.Settings, con
 		return run, wrapStore(runner.Store.AddRun(ctx, run))
 	}
 
-	targets, secrets, err := runner.targets(ctx, settings)
+	own, secrets, err := runner.ownTarget(settings)
 	if err != nil {
 		run.Reason, run.Detail = record.ReasonServerUnknown, Clean(err.Error(), secrets...)
 
@@ -348,8 +356,13 @@ func (runner *Runner) measure(ctx context.Context, settings *store.Settings, con
 		return nil, fmt.Errorf("recording the run: %w", err)
 	}
 
-	runner.transfer(ctx, settings, contract, targets, run)
+	runner.transfer(ctx, settings, contract, own, run)
 	run.Detail = Clean(run.Detail, secrets...)
+
+	if slept := runner.Clock.Now().Round(0).Sub(wallStart) - time.Since(monoStart); slept > sleepSlack {
+		run.State, run.Reason = record.StateNotMeasured, record.ReasonSlept
+		run.Detail = "the computer slept during the test"
+	}
 
 	if err := runner.Store.UpdateRun(context.WithoutCancel(ctx), run); err != nil {
 		return run, fmt.Errorf("recording the run: %w", err)
@@ -383,14 +396,11 @@ func (runner *Runner) blocked(ctx context.Context, settings *store.Settings, con
 	return nil
 }
 
-func (runner *Runner) targets(ctx context.Context, settings *store.Settings) ([]ndt7.Target, []string, error) {
+// ownTarget makes the address of the server of the user's own, with its token. For M-Lab it returns nothing: the
+// servers are asked for when the test begins.
+func (*Runner) ownTarget(settings *store.Settings) (*ndt7.Target, []string, error) {
 	if settings.ServerKind == record.ServerMLab {
-		targets, err := runner.Locate(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("finding a server of M-Lab: %w", err)
-		}
-
-		return targets, nil, nil
+		return nil, nil, nil
 	}
 
 	token, err := readToken(settings.TokenFile)
@@ -403,7 +413,7 @@ func (runner *Runner) targets(ctx context.Context, settings *store.Settings) ([]
 		return nil, []string{token}, fmt.Errorf("the server address is not usable: %w", err)
 	}
 
-	return []ndt7.Target{target}, []string{token}, nil
+	return &target, []string{token}, nil
 }
 
 func readToken(path string) (string, error) {

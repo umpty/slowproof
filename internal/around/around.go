@@ -5,6 +5,8 @@ package around
 import (
 	"context"
 	"math"
+	"net"
+	"net/netip"
 	"time"
 
 	"github.com/umpty/slowproof/internal/record"
@@ -45,14 +47,17 @@ type Delta struct {
 	CPU     float64
 }
 
-// Reader reads the computer it runs on.
+// Reader reads the computer it runs on. The interface is the one that carries the connection to the test server,
+// which Route finds, not the one of the default route: a VPN leaves the default route alone and still carries the test.
 type Reader interface {
-	// Link says what kind of link the default route runs over, and how fast.
-	Link(ctx context.Context) Link
-	// Snapshot reads the counters and the processor now.
-	Snapshot(ctx context.Context) Snapshot
+	// Link says what kind of link an interface is, and how fast.
+	Link(ctx context.Context, iface string) Link
+	// Default names the interface of the default route, for when no test server is known.
+	Default(ctx context.Context) string
+	// Snapshot reads the counters of an interface and the processor now.
+	Snapshot(ctx context.Context, iface string) Snapshot
 	// Quiet watches the computer for the window and says what happened in it.
-	Quiet(ctx context.Context, window time.Duration) (Delta, error)
+	Quiet(ctx context.Context, iface string, window time.Duration) (Delta, error)
 }
 
 const percent = 100.0
@@ -95,12 +100,70 @@ func Wait(ctx context.Context, duration time.Duration) error {
 	}
 }
 
-func quiet(ctx context.Context, reader Reader, window time.Duration) (Delta, error) {
-	first := reader.Snapshot(ctx)
+func quiet(ctx context.Context, reader Reader, iface string, window time.Duration) (Delta, error) {
+	first := reader.Snapshot(ctx, iface)
 
 	if err := Wait(ctx, window); err != nil {
 		return Delta{}, err
 	}
 
-	return Between(first, reader.Snapshot(ctx)), nil
+	return Between(first, reader.Snapshot(ctx, iface)), nil
+}
+
+// Route names the interface that carries a connection to host:port, and says whether that is the loopback
+// interface. It asks the system which way it would send, by connecting a socket without sending anything, so a
+// route of a VPN with its own table or with half routes is seen. It returns an empty name when the way is not known.
+func Route(ctx context.Context, remote string) (name string, loopback bool) {
+	host, port, err := net.SplitHostPort(remote)
+	if err != nil {
+		return "", false
+	}
+
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return "", false
+	}
+
+	for _, address := range addresses {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(address.String(), port))
+		if err != nil {
+			continue
+		}
+
+		local, parseErr := netip.ParseAddrPort(conn.LocalAddr().String())
+		closeErr := conn.Close()
+
+		if parseErr != nil || closeErr != nil {
+			continue
+		}
+
+		if found, isLoopback := interfaceOf(local.Addr()); found != "" {
+			return found, isLoopback
+		}
+	}
+
+	return "", false
+}
+
+func interfaceOf(local netip.Addr) (name string, loopback bool) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return "", false
+	}
+
+	for index := range interfaces {
+		addresses, err := interfaces[index].Addrs()
+		if err != nil {
+			continue
+		}
+
+		for _, candidate := range addresses {
+			prefix, err := netip.ParsePrefix(candidate.String())
+			if err == nil && prefix.Addr().WithZone("") == local.WithZone("") {
+				return interfaces[index].Name, interfaces[index].Flags&net.FlagLoopback != 0
+			}
+		}
+	}
+
+	return "", false
 }

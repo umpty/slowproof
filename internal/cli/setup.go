@@ -14,10 +14,9 @@ import (
 	"github.com/umpty/slowproof/internal/store"
 )
 
-const contractUsage = `usage: slowproof contract [--down max/normal/minimum --up max/normal/minimum] [--share percent] [--db file]
+const contractUsage = `usage: slowproof contract [--down max/normal/minimum --up max/normal/minimum] [--db file]
 
   --down, --up   the three speeds of the contract in Mbit/s, each at most the one before
-  --share        how much of the line speed an application sees, default 94
   --db           the database file
 
 With no speeds it shows the contract. Exit codes: 0 success, 1 failure, 2 wrong usage.
@@ -25,18 +24,10 @@ With no speeds it shows the contract. Exit codes: 0 success, 1 failure, 2 wrong 
 Example: slowproof contract --down 1000/800/600 --up 100/80/50
 `
 
-const (
-	defaultShare = 94
-	minShare     = 50
-	maxShare     = 100
-	percent      = 100
-)
-
 func contract(ctx context.Context, arguments []string, env *Environment) error {
 	set := flags("contract")
 	down := set.String("down", "", "")
 	up := set.String("up", "", "")
-	share := set.Int("share", defaultShare, "")
 	path := set.String("db", "", "")
 
 	if err := parse(set, arguments, contractUsage, env); err != nil {
@@ -45,10 +36,6 @@ func contract(ctx context.Context, arguments []string, env *Environment) error {
 
 	if (*down == "") != (*up == "") {
 		return usageError("give both --down and --up")
-	}
-
-	if *down != "" && (*share < minShare || *share > maxShare) {
-		return usageError("--share is a percentage from %d to %d", minShare, maxShare)
 	}
 
 	open := openStore
@@ -63,7 +50,7 @@ func contract(ctx context.Context, arguments []string, env *Environment) error {
 
 	return closeAfter(opened, func() error {
 		if *down != "" {
-			if err := saveContract(ctx, opened, [2]string{*down, *up}, *share, env); err != nil {
+			if err := saveContract(ctx, opened, [2]string{*down, *up}, env); err != nil {
 				return err
 			}
 		}
@@ -72,7 +59,7 @@ func contract(ctx context.Context, arguments []string, env *Environment) error {
 	}())
 }
 
-func saveContract(ctx context.Context, opened *store.Store, speeds [2]string, share int, env *Environment) error {
+func saveContract(ctx context.Context, opened *store.Store, speeds [2]string, env *Environment) error {
 	downSpeeds, err := record.ParseSpeeds(speeds[0])
 	if err != nil {
 		return usageError("--down: %v", err)
@@ -88,7 +75,7 @@ func saveContract(ctx context.Context, opened *store.Store, speeds [2]string, sh
 		return fmt.Errorf("reading the runs: %w", err)
 	}
 
-	if _, err := opened.SetContract(ctx, &record.Contract{SetAt: env.Clock.Now(), Down: downSpeeds, Up: upSpeeds, SharePercent: share}); err != nil {
+	if _, err := opened.SetContract(ctx, &record.Contract{SetAt: env.Clock.Now(), Down: downSpeeds, Up: upSpeeds}); err != nil {
 		return fmt.Errorf("saving the contract: %w", err)
 	}
 
@@ -112,7 +99,6 @@ func showContract(ctx context.Context, opened *store.Store, env *Environment) er
 
 	outf(env.Stdout, "Download  %s Mbit/s (maximum / normal / minimum)\n", triple(current.Down))
 	outf(env.Stdout, "Upload    %s Mbit/s\n", triple(current.Up))
-	outf(env.Stdout, "Counted as payload at %d %%: %s down, %s up\n", current.SharePercent, payloadTriple(current.Down, current.SharePercent), payloadTriple(current.Up, current.SharePercent))
 	useLines(env, current, &settings)
 
 	return nil
@@ -120,12 +106,6 @@ func showContract(ctx context.Context, opened *store.Store, env *Environment) er
 
 func triple(speeds record.Speeds) string {
 	return record.FormatMbit(speeds.Max) + " / " + record.FormatMbit(speeds.Normal) + " / " + record.FormatMbit(speeds.Min)
-}
-
-func payloadTriple(speeds record.Speeds, share int) string {
-	scaled := func(kbit int64) string { return record.FormatMbit(kbit * int64(share) / percent) }
-
-	return scaled(speeds.Max) + " / " + scaled(speeds.Normal) + " / " + scaled(speeds.Min)
 }
 
 // useLines says how much data the tests take, which is what the user has to know before agreeing to run them for weeks.
@@ -405,8 +385,13 @@ func askAgreement(env *Environment) error {
 }
 
 func chooseOwn(settings *store.Settings, address, tokenFile string) error {
-	if _, err := ndt7.WithPath(address, ""); err != nil {
+	target, err := ndt7.WithPath(address, "")
+	if err != nil {
 		return usageError("--url: %v", err)
+	}
+
+	if ndt7.Loopback(target.Host()) {
+		return usageError("--url: a test server on this computer would not cross the connection")
 	}
 
 	if tokenFile != "" {
@@ -444,6 +429,10 @@ func describeServer(env *Environment, settings *store.Settings) {
 		}
 
 		outf(env.Stdout, "Server: your own, %s (%s)\n", sanitize(host), token)
+
+		if ndt7.Private(host) {
+			outln(env.Stdout, "Note: this server is in a private network, so every result is set aside: it would measure the home network and not the connection")
+		}
 	default:
 		outln(env.Stdout, "Server: none chosen yet, see slowproof server --help")
 	}

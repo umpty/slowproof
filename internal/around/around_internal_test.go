@@ -2,6 +2,7 @@ package around
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -293,15 +294,19 @@ func TestRealReaderReadsThisComputer(t *testing.T) {
 	t.Parallel()
 
 	reader := New()
+	iface := reader.Default(t.Context())
 
-	link := reader.Link(t.Context())
-	if link.Kind == "" {
+	if link := reader.Link(t.Context(), iface); link.Kind == "" {
 		t.Error("no kind of link, not even unknown")
 	}
 
-	first := reader.Snapshot(t.Context())
+	if link := reader.Link(t.Context(), ""); link.Kind != record.LinkUnknown {
+		t.Errorf("an interface that is not named gave %+v", link)
+	}
 
-	delta, err := reader.Quiet(t.Context(), 1200*time.Millisecond)
+	first := reader.Snapshot(t.Context(), iface)
+
+	delta, err := reader.Quiet(t.Context(), iface, 1200*time.Millisecond)
 	noError(t, err)
 
 	if delta.Seconds < 1.1 {
@@ -315,8 +320,27 @@ func TestRealReaderReadsThisComputer(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := reader.Quiet(ctx, time.Hour); err == nil {
+	if _, err := reader.Quiet(ctx, iface, time.Hour); err == nil {
 		t.Error("watched through a canceled context")
+	}
+}
+
+func TestRouteFindsTheInterfaceThatCarriesTheTest(t *testing.T) {
+	t.Parallel()
+
+	name, loopback := Route(t.Context(), "127.0.0.1:9")
+	if name == "" || !loopback {
+		t.Errorf("a server on this computer gave %q, loopback %v", name, loopback)
+	}
+
+	for _, remote := range []string{"", "no port", "127.0.0.1"} {
+		if name, _ := Route(t.Context(), remote); name != "" {
+			t.Errorf("%q gave the interface %q", remote, name)
+		}
+	}
+
+	if name, _ := interfaceOf(netip.MustParseAddr("192.0.2.123")); name != "" {
+		t.Errorf("an address that no interface has gave %q", name)
 	}
 }
 

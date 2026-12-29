@@ -12,23 +12,28 @@ import (
 )
 
 const (
-	chartWidth   = 720.0
-	chartHeight  = 260.0
-	marginLeft   = 56.0
-	marginRight  = 12.0
-	marginTop    = 14.0
-	marginBottom = 34.0
-	headroom     = 1.08
-	dotRadius    = 3.2
-	tickGap      = 4.0
-	labelDrop    = 8.0
-	labelHours   = 6
-	hoursInDay   = 24
-	barInset     = 2.0
-	barNarrowing = 4.0
-	decimalBase  = 10.0
-	halfStep     = 2.0
-	axisGap      = 6.0
+	chartWidth    = 640.0
+	chartHeight   = 320.0
+	marginLeft    = 64.0
+	marginRight   = 16.0
+	marginTop     = 52.0
+	marginBottom  = 40.0
+	headroom      = 1.05
+	dotRadius     = 4.0
+	tickGap       = 6.0
+	labelDrop     = 12.0
+	hoursInDay    = 24
+	barInset      = 1.5
+	halfStep      = 2.0
+	axisGap       = 8.0
+	titleY        = 20.0
+	legendY       = 40.0
+	decimalBase   = 10.0
+	significant   = 2
+	hoursLabelled = 6
+	legendLift    = 5.0
+	legendGap     = 6.0
+	legendStep    = 150.0
 )
 
 type scale struct {
@@ -51,19 +56,19 @@ func (s *scale) x(at int64) float64 {
 	return marginLeft + float64(at-s.first)/float64(s.last-s.first)*s.plotW
 }
 
+// niceTop rounds a value up to two significant digits, so that the axis ends a little above the highest value.
 func niceTop(value float64) float64 {
 	if value <= 0 {
 		return 1
 	}
 
-	magnitude := math.Pow(decimalBase, math.Floor(math.Log10(value)))
-	for _, step := range []float64{1, 2, 2.5, 5, decimalBase} {
-		if step*magnitude >= value {
-			return step * magnitude
-		}
-	}
+	step := math.Pow(decimalBase, math.Floor(math.Log10(value))-(significant-1))
 
-	return decimalBase * magnitude
+	return math.Ceil(value/step) * step
+}
+
+func newScale(highest float64) scale {
+	return scale{top: niceTop(highest * headroom), plotW: chartWidth - marginLeft - marginRight, plotH: chartHeight - marginTop - marginBottom}
 }
 
 func speedOf(run *record.Run, which way) int64 {
@@ -74,16 +79,35 @@ func speedOf(run *record.Run, which way) int64 {
 	return run.UpBps
 }
 
-// speedChart draws every finished run as a dot: counted ones filled, set aside ones open.
+func open(title string) *strings.Builder {
+	var out strings.Builder
+
+	fmt.Fprintf(&out, `<svg class="chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s">`, chartWidth, chartHeight, html.EscapeString(title))
+	fmt.Fprintf(&out, `<text class="title" x="%.0f" y="%.0f">%s (%s)</text>`, marginLeft-axisGap, titleY, html.EscapeString(title), labelMbit)
+
+	return &out
+}
+
+func legend(out *strings.Builder, text *Words) {
+	x := marginLeft - axisGap
+
+	for _, entry := range []struct{ class, name string }{{"dot", text.LegendCounted}, {"dot aside", text.LegendAside}} {
+		fmt.Fprintf(out, `<circle class="%s" cx="%.0f" cy="%.0f" r="%.0f"/><text class="tick" x="%.0f" y="%.0f">%s</text>`,
+			entry.class, x+dotRadius, legendY-legendLift, dotRadius, x+2*dotRadius+legendGap, legendY, html.EscapeString(entry.name))
+		x += legendStep
+	}
+}
+
+// speedChart draws every finished run as a dot: counted ones filled, the others open.
 func speedChart(text *Words, runs []record.Run, contract *record.Contract, which way) template.HTML {
-	promised, share := contract.Up, contract.SharePercent
+	promised := contract.Up
 	if which == down {
 		promised = contract.Down
 	}
 
 	var finished []*record.Run
 
-	highest := float64(judge.PayloadBps(promised.Max, share))
+	highest := float64(judge.Bps(promised.Max))
 
 	for index := range runs {
 		run := &runs[index]
@@ -97,13 +121,12 @@ func speedChart(text *Words, runs []record.Run, contract *record.Contract, which
 		return ""
 	}
 
-	sc := scale{top: niceTop(highest * headroom), plotW: chartWidth - marginLeft - marginRight, plotH: chartHeight - marginTop - marginBottom}
+	sc := newScale(highest)
 	sc.first, sc.last = finished[0].At.Unix(), finished[len(finished)-1].At.Unix()
 
-	var out strings.Builder
-
-	fmt.Fprintf(&out, `<svg class="chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s">`, chartWidth, chartHeight, html.EscapeString(text.Chartspeed))
-	axes(&out, text, &sc, &promised, share)
+	out := open(text.ChartSpeed)
+	legend(out, text)
+	axes(out, text, &sc, &promised)
 
 	for _, run := range finished {
 		class := "dot"
@@ -111,49 +134,48 @@ func speedChart(text *Words, runs []record.Run, contract *record.Contract, which
 			class = "dot aside"
 		}
 
-		fmt.Fprintf(&out, `<circle class="%s" cx="%.1f" cy="%.1f" r="%.1f"/>`, class, sc.x(run.At.Unix()), sc.y(float64(speedOf(run, which))), dotRadius)
+		fmt.Fprintf(out, `<circle class="%s" cx="%.1f" cy="%.1f" r="%.1f"/>`, class, sc.x(run.At.Unix()), sc.y(float64(speedOf(run, which))), dotRadius)
 	}
 
-	fmt.Fprintf(&out, `<text class="tick" x="%.1f" y="%.1f">%s</text>`, marginLeft, chartHeight-labelDrop, html.EscapeString(finished[0].Day))
-	fmt.Fprintf(&out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, chartWidth-marginRight, chartHeight-labelDrop, html.EscapeString(finished[len(finished)-1].Day))
+	fmt.Fprintf(out, `<text class="tick" x="%.1f" y="%.1f">%s</text>`, marginLeft, chartHeight-labelDrop, html.EscapeString(text.Date(finished[0].Day)))
+	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, chartWidth-marginRight, chartHeight-labelDrop, html.EscapeString(text.Date(finished[len(finished)-1].Day)))
 	out.WriteString(`</svg>`)
 
 	return template.HTML(out.String()) //nolint:gosec // every value in it is a number or was escaped above
 }
 
-func axes(out *strings.Builder, text *Words, sc *scale, promised *record.Speeds, share int) {
+// axes draws the floor, the top of the scale and the two promised speeds with their names.
+func axes(out *strings.Builder, text *Words, sc *scale, promised *record.Speeds) {
 	fmt.Fprintf(out, `<line class="axis" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, marginLeft, sc.y(0), chartWidth-marginRight, sc.y(0))
 	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">0</text>`, marginLeft-axisGap, sc.y(0)+tickGap)
-	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, marginLeft-axisGap, sc.y(sc.top)+tickGap, mbit(int64(sc.top)))
+	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, marginLeft-axisGap, sc.y(sc.top)+tickGap, text.Mbit(int64(sc.top)))
 
 	for _, line := range []struct {
-		name  string
-		speed int64
-	}{{text.Axisnormal, promised.Normal}, {text.Axismin, promised.Min}} {
-		bps := float64(judge.PayloadBps(line.speed, share))
+		name string
+		kbit int64
+	}{{text.AxisNormal, promised.Normal}, {text.AxisMin, promised.Min}} {
+		bps := float64(judge.Bps(line.kbit))
 		fmt.Fprintf(out, `<line class="level" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, marginLeft, sc.y(bps), chartWidth-marginRight, sc.y(bps))
-		fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, marginLeft-axisGap, sc.y(bps)+tickGap, mbit(int64(bps)))
+		fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s %s</text>`, chartWidth-marginRight, sc.y(bps)-tickGap, html.EscapeString(line.name), text.Kbit(line.kbit))
 	}
 }
 
 // hourChart shows the median of the counted results for each hour of the day.
-func hourChart(text *Words, series *judge.Series, promised *record.Speeds, share int) template.HTML {
+func hourChart(text *Words, series *judge.Series, promised *record.Speeds) template.HTML {
 	if series.N == 0 {
 		return ""
 	}
 
-	highest := float64(judge.PayloadBps(promised.Max, share))
+	highest := float64(judge.Bps(promised.Max))
 	for _, hour := range series.Hours {
 		highest = math.Max(highest, float64(hour.Median))
 	}
 
-	sc := scale{top: niceTop(highest * headroom), plotW: chartWidth - marginLeft - marginRight, plotH: chartHeight - marginTop - marginBottom}
+	sc := newScale(highest)
 	step := sc.plotW / hoursInDay
 
-	var out strings.Builder
-
-	fmt.Fprintf(&out, `<svg class="chart" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s">`, chartWidth, chartHeight, html.EscapeString(text.Charthour))
-	axes(&out, text, &sc, promised, share)
+	out := open(text.ChartHour)
+	axes(out, text, &sc, promised)
 
 	for hour, stat := range series.Hours {
 		if stat.N == 0 {
@@ -161,11 +183,11 @@ func hourChart(text *Words, series *judge.Series, promised *record.Speeds, share
 		}
 
 		top := sc.y(float64(stat.Median))
-		fmt.Fprintf(&out, `<rect class="bar" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, marginLeft+float64(hour)*step+barInset, top, step-barNarrowing, sc.y(0)-top)
+		fmt.Fprintf(out, `<rect class="bar" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, marginLeft+float64(hour)*step+barInset, top, step-2*barInset, sc.y(0)-top)
 	}
 
-	for _, hour := range []int{0, labelHours, 2 * labelHours, 3 * labelHours} {
-		fmt.Fprintf(&out, `<text class="tick" x="%.1f" y="%.1f">%02d:00</text>`, marginLeft+float64(hour)*step, chartHeight-labelDrop, hour)
+	for _, hour := range []int{0, hoursLabelled, 2 * hoursLabelled, 3 * hoursLabelled} {
+		fmt.Fprintf(out, `<text class="tick" x="%.1f" y="%.1f">%02d %s</text>`, marginLeft+float64(hour)*step, chartHeight-labelDrop, hour, html.EscapeString(text.AxisHour))
 	}
 
 	out.WriteString(`</svg>`)

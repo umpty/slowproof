@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,21 +26,34 @@ type clock struct{ now time.Time }
 func (c *clock) Now() time.Time { return c.now }
 
 // machine is the real computer with the surroundings of a scenario laid over it where a container cannot make them.
+// The processor is always laid over: a container reads /proc/stat of the machine that holds it, which is busy with
+// other work, so the load that the program reads there says nothing about the container.
 type machine struct {
 	around.Reader
 	scenario string
+	ticks    *atomic.Uint64
 }
 
-func (m machine) Link(ctx context.Context) around.Link {
+func (m machine) Link(ctx context.Context, iface string) around.Link {
 	if m.scenario == "wifi" {
 		return around.Link{Kind: record.LinkWiFi}
 	}
 
-	return m.Reader.Link(ctx)
+	return m.Reader.Link(ctx, iface)
 }
 
-func (m machine) Quiet(ctx context.Context, window time.Duration) (around.Delta, error) {
-	delta, err := m.Reader.Quiet(ctx, window)
+func (m machine) Snapshot(ctx context.Context, iface string) around.Snapshot {
+	snapshot := m.Reader.Snapshot(ctx, iface)
+	steps := m.ticks.Add(1)
+	snapshot.CPU = around.Ticks{Busy: steps * 5, Total: steps * 100, OK: true}
+
+	return snapshot
+}
+
+func (m machine) Quiet(ctx context.Context, iface string, window time.Duration) (around.Delta, error) {
+	delta, err := m.Reader.Quiet(ctx, iface, window)
+
+	delta.CPU = 5
 	if m.scenario == "cpu" {
 		delta.CPU = 90
 	}
@@ -52,7 +66,7 @@ func environment(now time.Time, scenario string) (*cli.Environment, *strings.Bui
 
 	env := cli.Real("lab")
 	env.Clock = &clock{now: now}
-	env.Machine = machine{Reader: env.Machine, scenario: scenario}
+	env.Machine = machine{Reader: env.Machine, scenario: scenario, ticks: &atomic.Uint64{}}
 	env.Stdout, env.Stderr = &out, &out
 	env.Getenv = func(key string) string {
 		if key == "SLOWPROOF_DB" {
@@ -84,7 +98,7 @@ func TestLab(t *testing.T) {
 		t.Skip("run by lab/run.sh")
 	case "setup":
 		run(t, now, "", "contract", "--down", "100/80/60", "--up", "20/16/10")
-		run(t, now, "", "server", "--url", os.Getenv("LAB_SERVER"))
+		run(t, now, "", "server", "--url", os.Getenv("LAB_SERVER"), "--token-file", os.Getenv("LAB_TOKEN"))
 		run(t, now, "", "limits", "--per-day", "3", "--seconds", "2", "--month", "50GB")
 	case "next":
 		next(t, now)
@@ -98,6 +112,10 @@ func TestLab(t *testing.T) {
 		run(t, now, "", "report", "-o", filepath.Join(filepath.Dir(os.Getenv("LAB_DB")), "report.html"), "--csv", filepath.Join(filepath.Dir(os.Getenv("LAB_DB")), "all.csv"), "--overwrite")
 	case "verify":
 		verify(t)
+	case "route":
+		route(t)
+	case "margin":
+		margin(t)
 	default:
 		t.Fatalf("unknown LAB_CMD %q", os.Getenv("LAB_CMD"))
 	}
@@ -155,8 +173,10 @@ func step(t *testing.T, now time.Time, scenario string) {
 
 	if scenario == "traffic" {
 		go func() {
+			token, _ := os.ReadFile(os.Getenv("LAB_TOKEN"))                                       //nolint:errcheck // a missing token shows as a refused test
+			target, _ := ndt7.WithPath(os.Getenv("LAB_SERVER"), strings.TrimSpace(string(token))) //nolint:errcheck // the same address is used by the program
 			//nolint:errcheck // the point is the traffic, not the result
-			ndt7.NewMeter().Download(ctx, os.Getenv("LAB_SERVER")+ndt7.DownloadPath, ndt7.Options{Seconds: 8, MaxBytes: 1 << 40, Connections: 1})
+			ndt7.NewMeter().Download(ctx, target.Download, ndt7.Options{Seconds: 8, MaxBytes: 1 << 40, Connections: 1})
 		}()
 	}
 
@@ -185,7 +205,7 @@ func verify(t *testing.T) {
 	for _, row := range rows[1:] {
 		counts[row[column["group"]]]++
 
-		line, known := byTime[row[column["time"]]]
+		line, known := byTime[row[column["planned_time"]]]
 		if !known {
 			if row[column["state"]] != "not_measured" || row[column["cause"]] != "missed" {
 				t.Errorf("a run nobody asked for: %v", row)
@@ -199,7 +219,7 @@ func verify(t *testing.T) {
 
 	fmt.Printf("groups: %v\n", counts)
 
-	if counts["counted"] < 15 || counts["set_aside"] < 4 || counts["failed"] < 2 || counts["not_measured"] < 3 {
+	if counts["counted"] < 15 || counts["set_aside"] < 4 || counts["other_traffic"] < 2 || counts["failed"] < 2 || counts["not_measured"] < 3 {
 		t.Errorf("the lab did not produce what it was built to: %v", counts)
 	}
 }
@@ -243,11 +263,11 @@ func check(t *testing.T, row []string, column map[string]int, line []string) {
 	case "cpu":
 		wantGroup, wantReason = "set_aside", "cpu_busy"
 	case "traffic":
-		wantGroup, wantReason = "set_aside", "traffic"
+		wantGroup, wantReason = "other_traffic", "traffic"
 	case "down":
 		wantGroup = "failed"
 	case "killed":
-		wantGroup = "failed"
+		wantGroup = "not_measured"
 	}
 
 	if group != wantGroup || (wantReason != "" && !strings.Contains(reasons, wantReason)) {
@@ -276,4 +296,48 @@ func check(t *testing.T, row []string, column map[string]int, line []string) {
 	if down < shapedDown*0.5 || down > shapedDown*1.05 || up < shapedUp*0.5 || up > shapedUp*1.05 {
 		t.Errorf("%s: measured %.1f down %.1f up on a link shaped to %.0f and %.0f", row[column["time"]], down, up, shapedDown, shapedUp)
 	}
+}
+
+// route prints the interface that carries the connection to the test server and what kind of link it is.
+func route(t *testing.T) {
+	t.Helper()
+
+	target, err := ndt7.WithPath(os.Getenv("LAB_SERVER"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	name, loopback := around.Route(t.Context(), target.HostPort())
+	reader := around.New()
+	fmt.Printf("%s %s %v\n", name, reader.Link(t.Context(), name).Kind, loopback)
+}
+
+// margin tests with the link as it is and prints how many bytes the interface counted for each byte of payload.
+func margin(t *testing.T) {
+	t.Helper()
+
+	token, _ := os.ReadFile(os.Getenv("LAB_TOKEN")) //nolint:errcheck // a missing token shows as a refused test
+
+	target, err := ndt7.WithPath(os.Getenv("LAB_SERVER"), strings.TrimSpace(string(token)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reader := around.New()
+	name, _ := around.Route(t.Context(), target.HostPort())
+	options := ndt7.Options{Seconds: 4, MaxBytes: 1 << 40, Connections: 1}
+	meter := ndt7.NewMeter()
+
+	first := reader.Snapshot(t.Context(), name)
+	down, downErr := meter.Download(t.Context(), target.Download, options)
+	second := reader.Snapshot(t.Context(), name)
+	up, upErr := meter.Upload(t.Context(), target.Upload, options)
+	third := reader.Snapshot(t.Context(), name)
+
+	if downErr != nil || upErr != nil {
+		t.Fatalf("%v %v", downErr, upErr)
+	}
+
+	downDelta, upDelta := around.Between(first, second), around.Between(second, third)
+	fmt.Printf("down %.3f up %.3f\n", float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Moved), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Moved))
 }

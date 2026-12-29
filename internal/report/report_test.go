@@ -18,7 +18,7 @@ import (
 func contract() *record.Contract {
 	return &record.Contract{
 		ID: 1, Down: record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
-		Up: record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000}, SharePercent: 94,
+		Up: record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
 	}
 }
 
@@ -53,8 +53,8 @@ func TestReportStatesLimitsFirstAndNumbersThatAddUp(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"Download", "Upload", "<svg", "Why runs were set aside", "Wi-Fi", "Rules, fixed before measuring",
-		"ndt7, 1 connection", "1,000,000 bit", "All runs", "What is in this file", "Not in it: public address",
+		"Download", "Upload", "<svg", "Why runs were not counted", "Wi-Fi", "Rules, fixed before measuring",
+		"1 connection(s)", "1,000,000 bit", "All runs", "What is in this file", "Not in it: public address",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the report lacks %q", want)

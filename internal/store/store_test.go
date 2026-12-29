@@ -114,11 +114,15 @@ func TestContractsAreKeptAndTheNewestWins(t *testing.T) {
 	contract := &record.Contract{
 		SetAt: time.Unix(1_800_000_000, 0),
 		Down:  record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
-		Up:    record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000}, SharePercent: 94,
+		Up:    record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
 	}
 
 	first, err := opened.SetContract(ctx, contract)
 	noError(t, err)
+
+	again, err := opened.SetContract(ctx, contract)
+	noError(t, err)
+	is(t, "the same speeds typed again are the same contract", again, first)
 
 	contract.Down.Normal = 700_000
 
@@ -129,7 +133,6 @@ func TestContractsAreKeptAndTheNewestWins(t *testing.T) {
 	noError(t, err)
 	is(t, "newest number", current.ID, second)
 	is(t, "newest speed", current.Down.Normal, 700_000)
-	is(t, "share", current.SharePercent, 94)
 
 	all, err := opened.Contracts(ctx)
 	noError(t, err)
@@ -221,11 +224,16 @@ func TestNextSlot(t *testing.T) {
 	_, found, err = opened.NextSlot(ctx, base.Add(5*time.Hour))
 	noError(t, err)
 	is(t, "found after the last", found, false)
+	is(t, "no moment is made up when none is left", next.IsZero() || !found, true)
+
+	moment, _, err := opened.NextSlot(ctx, base.Add(5*time.Hour))
+	noError(t, err)
+	is(t, "the moment is zero and not the year 1970", moment.IsZero(), true)
 }
 
 func fixtureRun() record.Run {
 	return record.Run{
-		ContractID: 1, At: time.Date(2027, time.January, 15, 21, 30, 0, 0, time.FixedZone("", 3600)), Day: planned,
+		ContractID: 1, At: time.Date(2027, time.January, 15, 21, 30, 0, 0, time.FixedZone("", 3600)), PlannedAt: time.Date(2027, time.January, 15, 21, 5, 0, 0, time.FixedZone("", 3600)), Day: planned,
 		Origin: record.OriginPlan, State: record.StateRunning, ServerKind: record.ServerOwn, ServerHost: "example.test",
 		Connections: 1, Seconds: 6, RTTMillis: 12.5, DataBytes: 700,
 		Around: record.Surroundings{Link: record.LinkEthernet, LinkMbit: 1000, CPUBefore: 4.5, CPUDuring: record.Unknown, IdleRx: 5, IdleTx: 6, IdleAfterRx: 9, IdleAfterTx: 10, ForeignDown: 7, ForeignUp: 8},
@@ -258,6 +266,7 @@ func TestRunsKeepEverything(t *testing.T) {
 	is(t, "zone", offset, 3600)
 	is(t, "hour", got.At.Hour(), 21)
 	is(t, "rtt", got.RTTMillis, 12.5)
+	is(t, "planned moment", got.PlannedAt.Format("15:04"), "21:05")
 	is(t, "traffic after the test", got.Around.IdleAfterRx+got.Around.IdleAfterTx, 19)
 }
 
@@ -310,7 +319,7 @@ func TestRunsThatNeverFinishedFail(t *testing.T) {
 	}
 
 	runs, err := opened.Runs(ctx, "", "")
-	if err != nil || runs[0].State != record.StateFailed || runs[0].Reason != record.ReasonInterrupted {
+	if err != nil || runs[0].State != record.StateNotMeasured || runs[0].Reason != record.ReasonInterrupted {
 		t.Errorf("got %+v, %v", runs, err)
 	}
 }
