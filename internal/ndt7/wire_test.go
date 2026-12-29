@@ -53,3 +53,29 @@ func TestTheAddressOfTheConnectionThatWasMadeIsSaid(t *testing.T) {
 	noError(t, err)
 	is(t, "a server on this computer is private", result.Private, true)
 }
+
+func TestReceivedAndSentAreNotExchanged(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no count on this system")
+	}
+
+	_, target := startServer(t, ndt7.ServerConfig{})
+	options := ndt7.Options{Seconds: 1, MaxBytes: 1 << 40, Connections: 1}
+	meter := ndt7.NewMeter()
+
+	down, err := meter.Download(t.Context(), target.Download, options)
+	noError(t, err)
+
+	if down.WireRx < 10*down.WireTx {
+		t.Errorf("a download received %d and sent %d", down.WireRx, down.WireTx)
+	}
+
+	upload, err := meter.Upload(t.Context(), target.Upload, options)
+	noError(t, err)
+
+	if upload.WireTx < 10*upload.WireRx {
+		t.Errorf("an upload sent %d and received %d", upload.WireTx, upload.WireRx)
+	}
+}

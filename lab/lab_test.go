@@ -116,6 +116,8 @@ func TestLab(t *testing.T) {
 		route(t)
 	case "margin":
 		margin(t)
+	case "slow":
+		slow(t, now, os.Getenv("LAB_KIND"))
 	default:
 		t.Fatalf("unknown LAB_CMD %q", os.Getenv("LAB_CMD"))
 	}
@@ -341,5 +343,70 @@ func margin(t *testing.T) {
 	downDelta, upDelta := around.Between(first, second), around.Between(second, third)
 	fmt.Printf("down %.3f up %.3f own down %.3f up %.3f\n",
 		float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Moved), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Moved),
-		float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Wire), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Wire))
+		float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Wire()), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Wire()))
+}
+
+// slow makes one planned run on a line with little upload, with other upload during the download test, and prints
+// what the program made of it.
+func slow(t *testing.T, now time.Time, kind string) {
+	t.Helper()
+
+	run(t, now, "", "contract", "--down", "16/14/8", "--up", "1.2/1/0.5")
+	run(t, now, "", "server", "--url", os.Getenv("LAB_SERVER"), "--token-file", os.Getenv("LAB_TOKEN"))
+	run(t, now, "", "limits", "--per-day", "3", "--seconds", "3", "--month", "50GB")
+	next(t, now)
+
+	opened, err := store.Open(t.Context(), os.Getenv("LAB_DB"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moment, found, err := opened.NextSlot(t.Context(), now)
+	if closeErr := opened.Close(); err != nil || closeErr != nil || !found {
+		t.Fatalf("no planned moment: %v %v", err, closeErr)
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+
+	if kind != "quiet" {
+		go func() {
+			token, _ := os.ReadFile(os.Getenv("LAB_TOKEN"))                                       //nolint:errcheck // a missing token shows as a refused test
+			target, _ := ndt7.WithPath(os.Getenv("LAB_SERVER"), strings.TrimSpace(string(token))) //nolint:errcheck // the same address is used by the program
+			time.Sleep(2500 * time.Millisecond)
+
+			for ctx.Err() == nil {
+				seconds := 6
+				if kind == "bursts" {
+					seconds = 1
+				}
+
+				//nolint:errcheck // the point is the traffic, not the result
+				ndt7.NewMeter().Upload(ctx, target.Upload, ndt7.Options{Seconds: seconds, MaxBytes: 1 << 40, Connections: 1})
+
+				if kind == "bursts" {
+					time.Sleep(time.Second)
+				}
+			}
+		}()
+	}
+
+	fmt.Println(strings.TrimSpace(run(t, moment.Add(2*time.Minute), "", "run")))
+	stop()
+
+	dir := filepath.Dir(os.Getenv("LAB_DB"))
+	run(t, moment.Add(10*time.Minute), "", "report", "-o", filepath.Join(dir, "slow.html"), "--csv", filepath.Join(dir, "slow.csv"), "--overwrite")
+
+	rows := readCSV(t, filepath.Join(dir, "slow.csv"), true)
+	column := map[string]int{}
+
+	for index, name := range rows[0] {
+		column[name] = index
+	}
+
+	for _, row := range rows[1:] {
+		fmt.Printf("%s: group %s %s down %s up %s beyond %s %s own %s %s\n", kind, row[column["group"]], row[column["set_aside_reasons"]],
+			row[column["download_mbit"]], row[column["upload_mbit"]], row[column["foreign_down_mbit"]], row[column["foreign_up_mbit"]],
+			row[column["own_down_bytes"]], row[column["own_up_bytes"]])
+	}
 }

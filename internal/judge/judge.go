@@ -68,7 +68,9 @@ const (
 	// TrafficDuringPercent is the traffic during the test, beyond what the test itself carried and the allowance for
 	// packets that were sent again, that is let pass.
 	TrafficDuringPercent = 10
-	TrafficFloorBps      = 1_000_000
+	// TrafficFloorBps is the least traffic of other programs that is let pass: the noise of a quiet computer, far below
+	// the upload of the slowest line. The confirmations of the test itself are in the count of the system, not in this.
+	TrafficFloorBps = 100_000
 	// AllowancePercent is what the interface may count beyond the payload of a test without that being other traffic:
 	// the headers and the answers, data that sits in the buffers when the test stops, and packets that were sent again.
 	// Measured in the lab with 0, 1, 3 and 5 % of the packets lost: the counters stood at 1.08 to 1.39 times the payload.
@@ -227,6 +229,18 @@ func unreadAfter(around *record.Surroundings) bool {
 // in the seconds before and after a test before the result stops speaking for the connection alone.
 func TrafficLimit(normalKbit int64) int64 {
 	return max(TrafficFloorBps, normalKbit*bitsPerKilobit*TrafficPercent/percent)
+}
+
+// UnseenCounted is the traffic of other programs, in bit/s, that can stay unseen on average during a test of a direction
+// with this normal speed (kbit/s), when the system counted the connections of the test: in the direction of the test and
+// in the other one, whose normal speed is given. The rules and the report take it from here.
+func UnseenCounted(normalKbit, otherKbit int64) (same, opposite int64) {
+	return normalKbit*bitsPerKilobit*WireAllowancePercent/percent + TrafficDuringLimit(normalKbit), TrafficDuringLimit(otherKbit)
+}
+
+// UnseenUncounted is the same without that count: the other direction is not seen at all.
+func UnseenUncounted(normalKbit, otherKbit int64) (same, opposite int64) {
+	return normalKbit*bitsPerKilobit*AllowancePercent/percent + TrafficDuringLimit(normalKbit), otherKbit * bitsPerKilobit
 }
 
 // TrafficDuringLimit is the same for the traffic that was counted during the test beyond what the test carried.

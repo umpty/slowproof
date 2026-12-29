@@ -29,6 +29,7 @@ const (
 	rounding    = 0.5
 	nameColumn  = 10
 	bitsPerMbit = 1_000_000
+	bitsPerKbit = 1000
 )
 
 type way int
@@ -186,16 +187,31 @@ func countedLines(text *Words, counted *judge.Series, promised, other *record.Sp
 		lines = append(lines, fmt.Sprintf(text.Window, counted.Window.Count, counted.Window.Of, counted.Window.From, counted.Window.To))
 	}
 
-	same, opposite := found.unseenPercent()
+	unseenOf := judge.UnseenUncounted
+	if found.wired {
+		unseenOf = judge.UnseenCounted
+	}
+
+	same, opposite := unseenOf(promised.Normal, other.Normal)
 	unseen := text.UnseenDown
 
 	if which == up {
 		unseen = text.UnseenUp
 	}
 
-	lines = append(lines, fmt.Sprintf(unseen, text.Kbit(promised.Normal*int64(same)/percent), same, text.Kbit(other.Normal*int64(opposite)/percent), opposite))
+	lines = append(lines, fmt.Sprintf(unseen, text.BpsUp(same), shareUp(same, promised.Normal), text.BpsUp(opposite), shareUp(opposite, other.Normal)))
 
 	return lines, ""
+}
+
+// shareUp is a speed as a part of the normal speed (kbit/s) in whole percent, rounded up, because it names what can go unseen.
+func shareUp(bps, normalKbit int64) int {
+	line := normalKbit * bitsPerKbit
+	if line <= 0 {
+		return 0
+	}
+
+	return int((bps*percent + line - 1) / line)
 }
 
 func share3(hits, total int) string {
@@ -290,17 +306,6 @@ func gather(summary *judge.Summary, runs []record.Run) *facts {
 	return found
 }
 
-// unseenPercent is how much of the normal speed other traffic of this computer can have during a test without being
-// seen, in the direction of the test and in the other one. With the count of the system both ways are held against
-// their own count. Without it the other direction is not seen at all.
-func (found *facts) unseenPercent() (same, opposite int) {
-	if found.wired {
-		return judge.WireAllowancePercent + judge.TrafficDuringPercent, judge.TrafficDuringPercent
-	}
-
-	return judge.AllowancePercent + judge.TrafficDuringPercent, percent
-}
-
 func (found *facts) medianRTT(text *Words) string {
 	if len(found.rtts) == 0 {
 		return "-"
@@ -338,12 +343,13 @@ func ruleLines(text *Words, found *facts) []string {
 		lines = append(lines, fmt.Sprintf(text.RuleCPUBefore, int(judge.CPUBeforeLimit)))
 	}
 
-	during := fmt.Sprintf(text.RuleDuring, judge.AllowancePercent, judge.TrafficDuringPercent)
+	floor := text.BpsUp(judge.TrafficFloorBps)
+	during := fmt.Sprintf(text.RuleDuring, judge.AllowancePercent, judge.TrafficDuringPercent, floor)
 	if found.wired {
-		during = fmt.Sprintf(text.RuleWire, judge.WireAllowancePercent, judge.TrafficDuringPercent)
+		during = fmt.Sprintf(text.RuleWire, judge.WireAllowancePercent, judge.TrafficDuringPercent, floor)
 	}
 
-	return append(lines, fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, judge.TrafficFloorBps/bitsPerMbit), during, text.RuleSpeed)
+	return append(lines, fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, text.BpsUp(judge.TrafficFloorBps)), during, text.RuleSpeed)
 }
 
 func methodLines(text *Words, summary *judge.Summary, found *facts, options *Options) []string {

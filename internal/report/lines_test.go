@@ -232,10 +232,10 @@ func TestTheRulesGiveTheirNumbersInTheRightPlace(t *testing.T) {
 	t.Parallel()
 
 	page := renderWith(t, results(800_000_000, 6), contract(), judge.Outside{}, &report.Options{Lang: "en"})
-	contains(t, "before and after", page, "moved at most 5 % of the normal speed, or 1 Mbit/s when that is more")
+	contains(t, "before and after", page, "moved at most 5 % of the normal speed, or 0.1 Mbit/s when that is more")
 	contains(t, "processor", page, "under 50 % before the test and under 70 % during it")
 	contains(t, "during", page, "payload of the test plus 40 % (headers")
-	contains(t, "during", page, "plus 10 % of the normal speed")
+	contains(t, "during", page, "plus 10 % of the normal speed, or 0.1 Mbit/s when that is more")
 }
 
 func TestTheNamesOfThePromisedSpeedsAreDrawnOverTheResults(t *testing.T) {

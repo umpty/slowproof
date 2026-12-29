@@ -257,6 +257,27 @@ func TestReasonsAreListedInFixedOrder(t *testing.T) {
 
 type word string
 
+func TestEachWayIsHeldAgainstItsOwnSpeed(t *testing.T) {
+	t.Parallel()
+
+	run := quiet()
+	run.Around.ForeignUpOpp = 20_000_000
+
+	if verdict := judge.Judge(&run, contract()); verdict.Group != judge.GroupCounted {
+		t.Errorf("20 Mbit/s received in the upload test is a quarter of a line of 800: got %+v", verdict)
+	}
+
+	run.Around.ForeignUpOpp, run.Around.ForeignDownOpp = 0, 20_000_000
+	if verdict := judge.Judge(&run, contract()); verdict.Group != judge.GroupOtherTraffic {
+		t.Errorf("20 Mbit/s sent in the download test is a quarter of a line of 80: got %+v", verdict)
+	}
+
+	run.Around.ForeignDownOpp, run.Around.ForeignUpOpp = 0, record.Unknown
+	if verdict := judge.Judge(&run, contract()); verdict.Group != judge.GroupSetAside {
+		t.Errorf("a reading that is missing must not count: got %+v", verdict)
+	}
+}
+
 func TestTrafficLimit(t *testing.T) {
 	t.Parallel()
 
@@ -264,7 +285,7 @@ func TestTrafficLimit(t *testing.T) {
 		t.Errorf("got %d", got)
 	}
 
-	if got := judge.TrafficLimit(5_000); got != judge.TrafficFloorBps {
+	if got := judge.TrafficLimit(1_000); got != judge.TrafficFloorBps {
 		t.Errorf("got %d, want the floor", got)
 	}
 }

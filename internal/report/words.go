@@ -145,6 +145,13 @@ func (w *Words) Kbit(kbit int64) string {
 	return strings.Replace(record.FormatMbit(kbit), ".", w.Decimal, 1)
 }
 
+// BpsUp writes a speed in bit/s as Mbit/s with one decimal at most, rounded up: it names what can go unseen.
+func (w *Words) BpsUp(bps int64) string {
+	const tenth = 100_000
+
+	return w.Mbit((bps + tenth - 1) / tenth * tenth)
+}
+
 // Connections writes how many connections a run used.
 func (w *Words) Connections(count int) string {
 	if count == 1 {
@@ -203,9 +210,9 @@ func english() *Words {
 		RuleServer:    "The test server is not this computer and not on a private network.",
 		RuleCPU:       "The load of the processor, averaged over all processors, was under %d %% before the test and under %d %% during it, and both were read.",
 		RuleCPUBefore: "The load of the processor, averaged over all processors, was under %d %% before the test. The load during the test was not read on this system.",
-		RuleTraffic:   "Other programs on this computer moved at most %d %% of the normal speed, or %d Mbit/s when that is more, in the seconds before and after the test, and this was read.",
-		RuleDuring:    "During the test the interface counted at most the payload of the test plus %d %% (headers, answers, data in the buffers and packets sent again; in the lab, lines that lost up to 5 %% of the packets stayed under it) plus %d %% of the normal speed.",
-		RuleWire:      "During the test the interface counted, in each direction apart, at most what the system counted for the connections of the test itself, resent packets and headers included, plus %d %%, plus %d %% of the normal speed of that direction.",
+		RuleTraffic:   "Other programs on this computer moved at most %d %% of the normal speed, or %s Mbit/s when that is more, in the seconds before and after the test, and this was read.",
+		RuleDuring:    "During the test the interface counted at most the payload of the test plus %d %% (headers, answers, data in the buffers and packets sent again; in the lab, lines that lost up to 5 %% of the packets stayed under it) plus %d %% of the normal speed, or %s Mbit/s when that is more.",
+		RuleWire:      "During the test the interface counted, in each direction apart, at most what the system counted for the connections of the test itself, resent packets and headers included, plus %d %%, plus %d %% of the normal speed of that direction, or %s Mbit/s when that is more.",
 		UnseenDown:    "During a download test, other traffic of this computer can stay unseen, on average over the test, up to about %s Mbit/s received (%d %% of the normal download speed) and up to about %s Mbit/s sent (%d %% of the normal upload speed).",
 		UnseenUp:      "During an upload test, other traffic of this computer can stay unseen, on average over the test, up to about %s Mbit/s sent (%d %% of the normal upload speed) and up to about %s Mbit/s received (%d %% of the normal download speed).",
 		RuleSpeed:     "The speed that was measured is never used to leave a result out.",
