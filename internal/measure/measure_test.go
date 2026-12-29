@@ -52,6 +52,7 @@ type machine struct {
 	quiet      around.Delta
 	afterQuiet *around.Delta
 	quiets     int
+	asked      []string
 	calls      int
 	mutex      sync.Mutex
 	at         time.Time
@@ -60,11 +61,22 @@ type machine struct {
 	moved      func() (uint64, uint64)
 }
 
-func (m *machine) Link(context.Context) around.Link { return m.link }
-
-func (m *machine) Quiet(_ context.Context, _ time.Duration) (around.Delta, error) {
+func (m *machine) Link(_ context.Context, iface string) around.Link {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
+
+	m.asked = append(m.asked, iface)
+
+	return m.link
+}
+
+func (*machine) Default(context.Context) string { return "default0" }
+
+func (m *machine) Quiet(_ context.Context, iface string, _ time.Duration) (around.Delta, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	m.asked = append(m.asked, iface)
 
 	m.quiets++
 	if m.quiets > 1 && m.afterQuiet != nil {
@@ -74,9 +86,11 @@ func (m *machine) Quiet(_ context.Context, _ time.Duration) (around.Delta, error
 	return m.quiet, nil
 }
 
-func (m *machine) Snapshot(context.Context) around.Snapshot {
+func (m *machine) Snapshot(_ context.Context, iface string) around.Snapshot {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
+
+	m.asked = append(m.asked, iface)
 
 	m.calls++
 	m.at = m.at.Add(time.Second)
@@ -97,6 +111,7 @@ type tester struct {
 	rttErr   error
 	calls    []string
 	jump     time.Duration
+	rttJump  time.Duration
 	mutex    sync.Mutex
 }
 
@@ -109,6 +124,10 @@ func (t *tester) record(call string) {
 
 func (t *tester) RTT(_ context.Context, address string) (time.Duration, error) {
 	t.record("rtt " + address)
+
+	if t.rttJump > 0 {
+		t.clock.advance(t.rttJump)
+	}
 
 	return 12 * time.Millisecond, t.rttErr
 }
@@ -178,6 +197,7 @@ func newLab(t *testing.T, server string) *lab {
 	}
 	l.runner = &measure.Runner{
 		Store: opened, Clock: l.clock, Machine: l.machine, Tester: l.tester, Idle: time.Millisecond,
+		Route: func(context.Context, string) (string, bool) { return "eth7", false },
 		Locate: func(context.Context) ([]ndt7.Target, error) {
 			l.locates++
 
@@ -188,7 +208,7 @@ func newLab(t *testing.T, server string) *lab {
 	contract := &record.Contract{
 		SetAt: l.clock.now,
 		Down:  record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
-		Up:    record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000}, SharePercent: 94,
+		Up:    record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
 	}
 	if _, err := opened.SetContract(t.Context(), contract); err != nil {
 		t.Fatal(err)
@@ -199,7 +219,7 @@ func newLab(t *testing.T, server string) *lab {
 
 	switch server {
 	case record.ServerOwn:
-		settings.ServerKind, settings.ServerURL = record.ServerOwn, "ws://127.0.0.1:9"
+		settings.ServerKind, settings.ServerURL = record.ServerOwn, "wss://198.51.100.9:8080"
 	case record.ServerMLab:
 		settings.ServerKind, settings.MLabConsent = record.ServerMLab, "2027-03-01"
 	}
@@ -308,10 +328,12 @@ func TestDueTestIsMeasured(t *testing.T) {
 
 	is(t, "state", run.State, record.StateDone)
 	is(t, "origin", run.Origin, record.OriginPlan)
-	is(t, "moment", run.At.Equal(due), true)
+	is(t, "planned moment", run.PlannedAt.Equal(due), true)
+	is(t, "the test began when the clock says", run.At.Equal(due.Add(2*time.Minute)), true)
+	is(t, "the day is the day the test began", run.Day, run.At.Format(time.DateOnly))
 	is(t, "download", run.DownBps, 800_000_000)
 	is(t, "upload", run.UpBps, 80_000_000)
-	is(t, "server", run.ServerHost, "127.0.0.1")
+	is(t, "server", run.ServerHost, "198.51.100.9")
 	is(t, "round trip", run.RTTMillis, 12)
 	is(t, "link", run.Around.Link, record.LinkEthernet)
 	is(t, "processor", run.Around.CPUBefore, 3)
@@ -410,7 +432,13 @@ func TestSurroundingsSetARunAside(t *testing.T) {
 		noError(t, err)
 
 		verdict := judge.Judge(outcome.Run, contract)
-		if verdict.Group != judge.GroupSetAside || verdict.Primary() != test.reason {
+
+		want := judge.GroupSetAside
+		if test.reason == judge.ReasonTraffic {
+			want = judge.GroupOtherTraffic
+		}
+
+		if verdict.Group != want || verdict.Primary() != test.reason {
 			t.Errorf("%s: got %+v from %+v", name, verdict, outcome.Run.Around)
 		}
 	}
@@ -424,11 +452,12 @@ func TestFailuresAreRecordedWithTheirKind(t *testing.T) {
 		state   record.State
 		reason  string
 	}{
-		"cannot connect": {func(l *lab) { l.tester.rttErr = &net.OpError{Op: "dial", Err: errBroken} }, record.StateFailed, record.ReasonConnect},
-		"times out":      {func(l *lab) { l.tester.downErrs = []error{context.DeadlineExceeded} }, record.StateFailed, record.ReasonTimeout},
-		"upload fails":   {func(l *lab) { l.tester.upErr = errBroken }, record.StateFailed, record.ReasonAborted},
-		"refused":        {func(l *lab) { l.tester.downErrs = []error{ndt7.ErrRefused} }, record.StateNotMeasured, record.ReasonRefused},
-		"interrupted":    {func(l *lab) { l.tester.downErrs = []error{context.Canceled} }, record.StateFailed, record.ReasonInterrupted},
+		"cannot connect":    {func(l *lab) { l.tester.rttErr = &net.OpError{Op: opDial, Err: errBroken} }, record.StateFailed, record.ReasonConnect},
+		"times out":         {func(l *lab) { l.tester.downErrs = []error{context.DeadlineExceeded} }, record.StateFailed, record.ReasonTimeout},
+		"upload fails":      {func(l *lab) { l.tester.upErr = errBroken }, record.StateFailed, record.ReasonAborted},
+		"refused":           {func(l *lab) { l.tester.downErrs = []error{ndt7.ErrRefused} }, record.StateNotMeasured, record.ReasonRefused},
+		"not a test server": {func(l *lab) { l.tester.downErrs = []error{ndt7.ErrProtocol} }, record.StateNotMeasured, record.ReasonProtocol},
+		"interrupted":       {func(l *lab) { l.tester.downErrs = []error{context.Canceled} }, record.StateNotMeasured, record.ReasonInterrupted},
 	} {
 		l := newLab(t, record.ServerOwn)
 		test.prepare(l)
@@ -457,7 +486,7 @@ func TestFailureBeforeTheTestStillHasItsSurroundings(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, record.ServerOwn)
-	l.tester.rttErr = &net.OpError{Op: "dial", Err: errBroken}
+	l.tester.rttErr = &net.OpError{Op: opDial, Err: errBroken}
 
 	if _, err := l.runner.Once(t.Context(), record.OriginPlan); err != nil {
 		t.Fatal(err)
@@ -729,7 +758,7 @@ func TestTokenNeverReachesTheDatabase(t *testing.T) {
 		t.Error("the token is in the database file")
 	}
 
-	if strings.Contains(outcome.Run.Detail, "127.0.0.1") {
+	if strings.Contains(outcome.Run.Detail, "198.51.100.9") {
 		t.Errorf("an address is in the detail: %q", outcome.Run.Detail)
 	}
 }
@@ -751,7 +780,7 @@ func TestRunsThatNeverFinishedAreClosedByTheNextCall(t *testing.T) {
 	}
 
 	runs := l.runs(t)
-	if len(runs) != 1 || runs[0].State != record.StateFailed || runs[0].Reason != record.ReasonInterrupted {
+	if len(runs) != 1 || runs[0].State != record.StateNotMeasured || runs[0].Reason != record.ReasonInterrupted {
 		t.Errorf("got %+v", runs)
 	}
 }
@@ -837,12 +866,12 @@ func TestEstimate(t *testing.T) {
 
 	contract := &record.Contract{
 		Down: record.Speeds{Max: 1_000_000, Normal: 800_000, Min: 600_000},
-		Up:   record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000}, SharePercent: 94,
+		Up:   record.Speeds{Max: 100_000, Normal: 80_000, Min: 50_000},
 	}
 	settings := store.Defaults()
 	use := measure.Estimate(contract, &settings)
 
-	if use.PerTest < 600_000_000 || use.PerTest > 700_000_000 {
+	if use.PerTest < 700_000_000 || use.PerTest > 720_000_000 {
 		t.Errorf("per test %d", use.PerTest)
 	}
 

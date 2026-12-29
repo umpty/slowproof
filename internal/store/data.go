@@ -24,12 +24,17 @@ const (
 	SlotMissed  = "missed"
 )
 
-// SetContract stores a new contract and returns its number.
+// SetContract stores a contract and returns its number. The speeds of the newest contract typed again are not a new
+// contract: the number of the old one is returned.
 func (store *Store) SetContract(ctx context.Context, contract *record.Contract) (int64, error) {
+	if newest, err := store.Contract(ctx); err == nil && newest.Down == contract.Down && newest.Up == contract.Up {
+		return newest.ID, nil
+	}
+
 	result, err := store.db.ExecContext(ctx,
-		"INSERT INTO contract (set_at, down_max, down_normal, down_min, up_max, up_normal, up_min, share) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO contract (set_at, down_max, down_normal, down_min, up_max, up_normal, up_min) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		contract.SetAt.Unix(), contract.Down.Max, contract.Down.Normal, contract.Down.Min,
-		contract.Up.Max, contract.Up.Normal, contract.Up.Min, contract.SharePercent)
+		contract.Up.Max, contract.Up.Normal, contract.Up.Min)
 	if err != nil {
 		return 0, fmt.Errorf("storing the contract: %w", err)
 	}
@@ -42,7 +47,7 @@ func (store *Store) SetContract(ctx context.Context, contract *record.Contract) 
 	return id, nil
 }
 
-const contractColumns = "id, set_at, down_max, down_normal, down_min, up_max, up_normal, up_min, share"
+const contractColumns = "id, set_at, down_max, down_normal, down_min, up_max, up_normal, up_min"
 
 func scanContract(row interface{ Scan(dest ...any) error }) (*record.Contract, error) {
 	var (
@@ -51,7 +56,7 @@ func scanContract(row interface{ Scan(dest ...any) error }) (*record.Contract, e
 	)
 
 	err := row.Scan(&contract.ID, &setAt, &contract.Down.Max, &contract.Down.Normal, &contract.Down.Min,
-		&contract.Up.Max, &contract.Up.Normal, &contract.Up.Min, &contract.SharePercent)
+		&contract.Up.Max, &contract.Up.Normal, &contract.Up.Min)
 	if err != nil {
 		return nil, fmt.Errorf("reading a contract: %w", err)
 	}
@@ -181,7 +186,11 @@ func (store *Store) NextSlot(ctx context.Context, after time.Time) (next time.Ti
 		return time.Time{}, false, fmt.Errorf("reading the plan: %w", err)
 	}
 
-	return time.Unix(at.Int64, 0), at.Valid, nil
+	if !at.Valid {
+		return time.Time{}, false, nil
+	}
+
+	return time.Unix(at.Int64, 0), true, nil
 }
 
 // MarkSlot changes the state of a pending slot and says whether this call was the one that did it.
@@ -199,16 +208,24 @@ func (store *Store) MarkSlot(ctx context.Context, slot Slot, state string) (bool
 	return changed == 1, nil
 }
 
-const runColumns = "id, contract_id, at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, " +
+const runColumns = "id, contract_id, at, planned_at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, " +
 	"down_bps, up_bps, down_bytes, up_bytes, data_bytes, rtt_ms, link, link_mbit, cpu_before, cpu_during, " +
 	"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up"
+
+func planned(run *record.Run) int64 {
+	if run.PlannedAt.IsZero() {
+		return 0
+	}
+
+	return run.PlannedAt.Unix()
+}
 
 func runValues(run *record.Run) []any {
 	_, offset := run.At.Zone()
 	around := run.Around
 
 	return []any{
-		run.ContractID, run.At.Unix(), offset, run.Day, string(run.Origin), string(run.State), run.Reason, run.Detail,
+		run.ContractID, run.At.Unix(), planned(run), offset, run.Day, string(run.Origin), string(run.State), run.Reason, run.Detail,
 		run.ServerKind, run.ServerHost, run.Connections, run.Seconds, run.DownBps, run.UpBps, run.DownBytes, run.UpBytes,
 		run.DataBytes, run.RTTMillis, string(around.Link), around.LinkMbit, around.CPUBefore, around.CPUDuring,
 		around.IdleRx, around.IdleTx, around.IdleAfterRx, around.IdleAfterTx, around.ForeignDown, around.ForeignUp,
@@ -218,9 +235,9 @@ func runValues(run *record.Run) []any {
 // AddRun stores a run and gives it its number.
 func (store *Store) AddRun(ctx context.Context, run *record.Run) error {
 	result, err := store.db.ExecContext(ctx,
-		"INSERT INTO run (contract_id, at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, "+
+		"INSERT INTO run (contract_id, at, planned_at, utc_offset, day, origin, state, reason, detail, server_kind, server_host, connections, seconds, "+
 			"down_bps, up_bps, down_bytes, up_bytes, data_bytes, rtt_ms, link, link_mbit, cpu_before, cpu_during, "+
-			"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"idle_rx, idle_tx, idle_after_rx, idle_after_tx, foreign_down, foreign_up) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		runValues(run)...)
 	if err != nil {
 		return fmt.Errorf("storing a run: %w", err)
@@ -236,7 +253,7 @@ func (store *Store) AddRun(ctx context.Context, run *record.Run) error {
 // UpdateRun stores what became of a run that was added before.
 func (store *Store) UpdateRun(ctx context.Context, run *record.Run) error {
 	_, err := store.db.ExecContext(ctx,
-		"UPDATE run SET contract_id = ?, at = ?, utc_offset = ?, day = ?, origin = ?, state = ?, reason = ?, detail = ?, server_kind = ?, "+
+		"UPDATE run SET contract_id = ?, at = ?, planned_at = ?, utc_offset = ?, day = ?, origin = ?, state = ?, reason = ?, detail = ?, server_kind = ?, "+
 			"server_host = ?, connections = ?, seconds = ?, down_bps = ?, up_bps = ?, down_bytes = ?, up_bytes = ?, data_bytes = ?, "+
 			"rtt_ms = ?, link = ?, link_mbit = ?, cpu_before = ?, cpu_during = ?, idle_rx = ?, idle_tx = ?, idle_after_rx = ?, idle_after_tx = ?, foreign_down = ?, foreign_up = ? "+
 			"WHERE id = ?",
@@ -248,10 +265,11 @@ func (store *Store) UpdateRun(ctx context.Context, run *record.Run) error {
 	return nil
 }
 
-// FailStale turns runs that began before the moment and never finished into failed ones.
+// FailStale turns runs that began before the moment and never finished into runs that were not measured: the
+// program was stopped by this computer, which says nothing about the line.
 func (store *Store) FailStale(ctx context.Context, before time.Time) (int64, error) {
 	result, err := store.db.ExecContext(ctx, "UPDATE run SET state = ?, reason = ?, detail = ? WHERE state = ? AND at < ?",
-		string(record.StateFailed), record.ReasonInterrupted, "the program was stopped during the run", string(record.StateRunning), before.Unix())
+		string(record.StateNotMeasured), record.ReasonInterrupted, "the program was stopped during the run", string(record.StateRunning), before.Unix())
 	if err != nil {
 		return 0, fmt.Errorf("closing runs that never finished: %w", err)
 	}
@@ -280,11 +298,11 @@ func (store *Store) Runs(ctx context.Context, first, last string) ([]record.Run,
 	for rows.Next() {
 		var (
 			run               record.Run
-			at, offset        int64
+			at, offset, plan  int64
 			origin, state, ln string
 		)
 
-		err := rows.Scan(&run.ID, &run.ContractID, &at, &offset, &run.Day, &origin, &state, &run.Reason, &run.Detail,
+		err := rows.Scan(&run.ID, &run.ContractID, &at, &plan, &offset, &run.Day, &origin, &state, &run.Reason, &run.Detail,
 			&run.ServerKind, &run.ServerHost, &run.Connections, &run.Seconds, &run.DownBps, &run.UpBps, &run.DownBytes,
 			&run.UpBytes, &run.DataBytes, &run.RTTMillis, &ln, &run.Around.LinkMbit, &run.Around.CPUBefore,
 			&run.Around.CPUDuring, &run.Around.IdleRx, &run.Around.IdleTx, &run.Around.IdleAfterRx, &run.Around.IdleAfterTx, &run.Around.ForeignDown, &run.Around.ForeignUp)
@@ -293,6 +311,11 @@ func (store *Store) Runs(ctx context.Context, first, last string) ([]record.Run,
 		}
 
 		run.At = time.Unix(at, 0).In(Zone(int(offset)))
+
+		if plan != 0 {
+			run.PlannedAt = time.Unix(plan, 0).In(Zone(int(offset)))
+		}
+
 		run.Origin, run.State, run.Around.Link = record.Origin(origin), record.State(state), record.Link(ln)
 		runs = append(runs, run)
 	}

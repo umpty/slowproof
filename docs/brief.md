@@ -29,12 +29,16 @@ Tried on loopback in a container with a made slow link (`tc netem`, 100 Mbit/s, 
 
 ## What makes this one worth using
 
-It makes the report that a provider cannot wave away, and says what it does not show:
+It makes the report that a provider cannot wave away, and says what it does not show: it never claims more than was measured.
 
-1. Every result is put in exactly one group by rules that were written before measuring, that never look at the speed, and that stand in the report: counted, set aside (Wi-Fi, VPN, a link slower than the contract, a busy processor, other traffic, something that could not be read), failed, not measured (the computer slept, the limit of data, the server refused) or outside the plan. The groups add up to the runs. The table with every run holds all of them.
-2. What was measured is separated from what the measurement cannot know. The counted results come from a cable of known speed with a quiet computer. What can still be the cause is named: the test server, the cable and router at home, the provider.
+1. Every result is put in exactly one group by rules that were written before measuring, that never look at the speed, and that stand in the report: counted, other traffic on this computer (counted by the network card beyond what the test carried, with an allowance that was measured in the lab), not counted (Wi-Fi, a route through a VPN, a link or a port slower than the promise, a server in the home, a busy processor, something that could not be read), failed, not measured (slowproof was not running, the computer slept, the limit of data, the server refused or could not be reached) or outside the plan. The groups add up to the runs. The table with every run holds all of them.
+2. What was measured is separated from what the measurement cannot know. The counted results come from a cable of known speed with a quiet computer and no other traffic seen on it. What can still be the cause is named: other devices in the home, which the program cannot see, the test server, the cable, router and modem at home, the provider. The first page says how to get the strongest proof: one computer on a cable, every other device off.
 3. It measures seldom and short, at random moments over the whole day, and says how much data it uses before it starts. A limit per month is enforced.
 4. Nothing leaves the computer without a question: no test server of M-Lab is asked before the user agreed in writing that M-Lab publishes the public address, and the report holds no address, Wi-Fi name, computer name or place, and lists what it holds.
+
+## The promised speed is the speed of the payload
+
+The speeds of the contract are compared with the speed of the payload as they are, without a deduction. BEREC, the guidance on the implementation of the open internet regulation (BoR (22) 81), says that the speeds in a contract "should be specified on the basis of the transport layer protocol payload, and not based on a lower layer protocol" (paragraph 140) and says the same for measuring (paragraph 166). An earlier version took 94 % of the promise, which would have been a present to the provider. What a port can show is a different thing: an Ethernet port shows at most 94 % of its speed as payload, so a port that cannot show the normal speed is never held against the provider, and a promise that the port can never show is marked as such in the report.
 
 ## Stack
 
@@ -81,6 +85,7 @@ On the reference machine, an Apple M4 Max, quiet.
 | The test server | Frames limited in size, the time of a test limited, tests at the same time limited, nothing is taken before the token is right, a page of another site cannot start a test |
 | The test server as a program | Binds to this computer unless a token and a certificate are given |
 | The token file | Never an option on the command line, limited in size, never written to the database or an error message |
+| The route to the test server | Asked of the system by connecting a socket without sending anything, so that a VPN with its own routing table or half routes is seen. A server on this computer is refused |
 | The files of the system (`/proc`, `/sys`, `route`, `netstat`, `top`, `ifconfig`) | Read with fixed paths and fixed programs, an empty environment, a limit on the output. A name of an interface that could be a path is refused |
 | Paths for the timer files | Control characters refused, quoted for systemd, launchd (XML) and cron |
 | Output files | Written next to the name and moved into place, not over a file that exists unless asked |
@@ -92,6 +97,6 @@ None from the blueprint. The tool writes one file of its own (the database) and 
 ## Done
 
 - `make check` passes and the repository checks pass.
-- A lab of two containers runs three weeks of simulated days over a link made slow with `tc netem`, with a Wi-Fi day, a busy computer, other traffic, a server that is down, a computer that sleeps and a program killed with signal 9, and the report says what each day was.
+- A lab of two containers runs three weeks of simulated days over a link made slow with `tc netem`, to a server behind `wss://` with a token, with a Wi-Fi day, a busy computer, other traffic, a server that is down, a computer that sleeps and a program killed with signal 9, and the report says what each day was. The client was run against the real ndt-server of M-Lab in a container of its own, and its uploads and downloads are within 5 % of the official client.
 - The README was followed in a clean container.
 - The report was looked at in WebKit and Chromium at 390, 1024 and 1440 pixels, light and dark.

@@ -52,15 +52,17 @@ func (c *clock) Now() time.Time { return c.now }
 
 type machine struct{}
 
-func (machine) Link(context.Context) around.Link {
+func (machine) Link(context.Context, string) around.Link {
 	return around.Link{Kind: record.LinkEthernet, Mbit: 1000}
 }
 
-func (machine) Quiet(context.Context, time.Duration) (around.Delta, error) {
+func (machine) Default(context.Context) string { return "eth0" }
+
+func (machine) Quiet(context.Context, string, time.Duration) (around.Delta, error) {
 	return around.Delta{Seconds: 1.5, RxBytes: 10, TxBytes: 10, CPU: 2}, nil
 }
 
-func (machine) Snapshot(context.Context) around.Snapshot {
+func (machine) Snapshot(context.Context, string) around.Snapshot {
 	return around.Snapshot{At: time.Now(), Counters: around.Counters{OK: true}, CPU: around.Ticks{OK: true, Busy: 1, Total: 100}}
 }
 
@@ -123,7 +125,7 @@ func newSession(t *testing.T) *session {
 		Stdin: strings.NewReader(""), Stdout: s.out, Stderr: s.err,
 		Getenv:     func(key string) string { return map[string]string{"SLOWPROOF_DB": filepath.Join(dir, "db")}[key] },
 		Executable: filepath.Join(dir, "slowproof"), GOOS: "linux", Version: "v0.0.0", Clock: s.clock, Machine: machine{}, Tester: s.tester,
-		HTTP: http.DefaultClient,
+		HTTP: http.DefaultClient, Route: func(context.Context, string) (string, bool) { return "eth0", false },
 	}
 
 	return s
@@ -171,7 +173,7 @@ func (s *session) must(arguments ...string) string {
 func (s *session) setUp() {
 	s.t.Helper()
 	s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50")
-	s.must(cmdServer, flagURL, "ws://127.0.0.1:9")
+	s.must(cmdServer, flagURL, "wss://198.51.100.9:8080")
 }
 
 func TestHelpVersionAndWrongUsage(t *testing.T) {
@@ -202,7 +204,7 @@ func TestHelpVersionAndWrongUsage(t *testing.T) {
 		{[]string{cmdContract, flagDown, "1000/800/600"}, "give both"},
 		{[]string{cmdContract, flagDown, "600/800/1000", flagUp, ones}, "each at most the one before"},
 		{[]string{cmdContract, flagDown, "x", flagUp, ones}, "max/normal/min"},
-		{[]string{cmdContract, flagDown, ones, flagUp, ones, "--share", "10"}, "percentage"},
+		{[]string{cmdContract, flagDown, ones, flagUp, ones, "--share", "100"}, "flag provided but not defined"},
 		{[]string{cmdLimits, "--per-day", "99"}, "from 1 to 16"},
 		{[]string{cmdLimits, "--seconds", "1"}, "from 2 to 15"},
 		{[]string{cmdLimits, "--connections", "9"}, "from 1 to 8"},
@@ -252,7 +254,7 @@ func TestContractShowsTheUseOfDataBeforeAnythingRuns(t *testing.T) {
 	s := newSession(t)
 	out := s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50")
 
-	for _, want := range []string{"1000 / 800 / 600", "940 / 752 / 564", "Data: about", "a month", "Limit: 50.0 GB a month", "tests stop"} {
+	for _, want := range []string{"1000 / 800 / 600", "Data: about", "a month", "Limit: 50.0 GB a month", "tests stop"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -307,6 +309,9 @@ func TestMLabNeedsAnAnswerAndNothingIsAskedUntilThen(t *testing.T) {
 	s.env.Stdin = strings.NewReader("no\n")
 	s.fails(1, "not agreed", cmdServer, flagMLab)
 
+	s.env.Stdin = strings.NewReader("no\n")
+	s.fails(1, "publishes every test in an open data set, together with the public address of this computer", cmdServer, flagMLab)
+
 	if strings.Contains(s.must(cmdServer), "agreed on") {
 		t.Error("a no was taken for a yes")
 	}
@@ -326,7 +331,7 @@ func TestMLabAfterAgreementIsAskedAndLimited(t *testing.T) {
 	s.env.Stdin = strings.NewReader("yes\n")
 
 	contains(t, "the answer", s.must(cmdServer, flagMLab), "published with the public address")
-	s.fails(1, "finding a server of M-Lab", cmdRun, flagNow)
+	contains(t, "what became of the run", s.must(cmdRun, flagNow), "not measured")
 
 	if asked.Load() != 1 {
 		t.Errorf("M-Lab was asked %d times", asked.Load())
@@ -356,7 +361,7 @@ func TestRunMeasuresAndTellsWhatBecameOfIt(t *testing.T) {
 	}
 
 	status := s.must(cmdStatus)
-	for _, want := range []string{"Runs: 2", "outside the plan 2", "Data used in 2027-03", "Server: your own, 127.0.0.1"} {
+	for _, want := range []string{"Runs: 2", "outside the plan 2", "Data used in 2027-03", "Server: your own, 198.51.100.9"} {
 		if !strings.Contains(status, want) {
 			t.Errorf("status lacks %q: %s", want, status)
 		}
@@ -578,4 +583,29 @@ func noError(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestServerOnThisComputerIsRefusedAndOneInTheHomeIsWarnedAbout(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+	s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50")
+	s.fails(2, "would not cross the connection", cmdServer, flagURL, "ws://127.0.0.1:9")
+	s.fails(2, "would not cross the connection", cmdServer, flagURL, "ws://localhost:9")
+
+	contains(t, "the server", s.must(cmdServer, flagURL, "ws://192.168.1.5:8080"), "every result is set aside")
+	contains(t, "the status", s.must(cmdStatus), "private network")
+}
+
+func TestTheSameContractTypedAgainIsTheSameContract(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+	s.setUp()
+	s.must(cmdRun, flagNow)
+	s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50")
+	s.must(cmdRun, flagNow)
+
+	page := filepath.Join(s.dir, "r.html")
+	s.must(cmdReport, flagO, page)
 }

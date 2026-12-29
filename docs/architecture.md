@@ -14,7 +14,7 @@ A timer calls `slowproof run` every fifteen minutes. The program decides itself 
 | `store` | The file: contract, settings, plan, runs | `record` |
 | `around` | The link, the processor and the counters, one reader for each system | `record` |
 | `ndt7` | The client, the server and the locate request | `record` |
-| `measure` | One call: catch up with the plan, keep to the limits, read, test, store | `around`, `ndt7`, `plan`, `record`, `store` |
+| `measure` | One call: catch up with the plan, keep to the limits, find the route, read, test, store | `around`, `ndt7`, `judge`, `plan`, `record`, `store` |
 | `report` | The page, the graphs, the table, the three languages | `judge`, `record` |
 | `timer` | The files for systemd, launchd and cron | nothing |
 | `cli` | Arguments, output, exit codes | all of the above |
@@ -30,7 +30,7 @@ One SQLite file, `slowproof.db`, in `XDG_DATA_HOME` (or the library directory of
 
 ## Flows
 
-1. `run`: read the contract and the settings, refuse without a server or, for M-Lab, without agreement. Close runs that never finished. Plan every day from the last planned day to today and record planned moments older than 30 minutes as not measured. Take a due moment (an update that fails when someone else took it). Check the data of the month and the tests of the day. Read the link, watch the computer for 1.5 s, connect, download, upload, watch again, and write the run, also when a step failed. A call that finds the clock jumped during the test records not measured: the computer slept.
+1. `run`: read the contract and the settings, refuse without a server or, for M-Lab, without agreement. Close runs that never finished. Plan every day from the last planned day to today and record planned moments older than 30 minutes as not measured. Take a due moment (an update that fails when someone else took it). Check the data of the month and the tests of the day. For M-Lab, ask where to test (a failure of the connection itself is a failed run, an answer that is no is not measured). Find the interface that carries the connection to the server, read its link, watch it for 1.5 s, connect, download, upload, watch again, and write the run, also when a step failed. The counters of the interface during the test are compared with what the test carried plus an allowance of 40 %, measured in the lab with 0 to 5 % of the packets lost. A call that finds the clock jumped during the test records not measured whatever else happened: the computer slept.
 2. `report`: read the runs of the period, refuse a period of two contracts, judge every run, count the groups, compute the statistics of the counted runs, write the page and the table.
 
 ## Threats
@@ -43,6 +43,7 @@ One SQLite file, `slowproof.db`, in `XDG_DATA_HOME` (or the library directory of
 | The token | The token file | The disk | It is shown or stored | Read from a file, never an option, replaced in every message and in the database |
 | The test server | The network | Strangers to the server | Bandwidth taken by strangers | Token, certificate for any address beyond private networks, tests and time limited, origin check |
 | The computer | The answers of a server or of M-Lab | The network | Memory, time or an address that is not a test server | Limited messages, limited time, only `wss` (or `ws` for private addresses), no proxy |
+| The judgement | The report | The reader | A partial period shown as if it were the whole record | The report names the runs that lie outside it and what they showed |
 | The judgement | The report | The reader | A result left out because it is inconvenient, or one that blames the line for the computer | Fixed rules that do not read the speed, the groups add up to the runs, every run is in the table |
 
 Out of scope: a provider that detects and favours the test server, a user who edits the database, and a hostile operating system.

@@ -51,18 +51,19 @@ func (writer *limited) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (macReader) device(ctx context.Context) (string, bool) {
+func (macReader) Default(ctx context.Context) string {
 	output, ok := run(ctx, "/sbin/route", "-n", "get", "default")
 	if !ok {
-		return "", false
+		return ""
 	}
 
-	return routeInterface(output)
+	name, _ := routeInterface(output)
+
+	return name
 }
 
-func (reader macReader) Link(ctx context.Context) Link {
-	device, found := reader.device(ctx)
-	if !found {
+func (macReader) Link(ctx context.Context, device string) Link {
+	if !validName(device) {
 		return Link{Kind: record.LinkUnknown}
 	}
 
@@ -79,10 +80,10 @@ func (reader macReader) Link(ctx context.Context) Link {
 	return link
 }
 
-func (reader macReader) Snapshot(ctx context.Context) Snapshot {
+func (macReader) Snapshot(ctx context.Context, device string) Snapshot {
 	var snapshot Snapshot
 
-	if device, found := reader.device(ctx); found {
+	if validName(device) {
 		if output, ok := run(ctx, "/usr/sbin/netstat", "-ib"); ok {
 			snapshot.Counters = netstatCounters(output, device)
 		}
@@ -93,7 +94,7 @@ func (reader macReader) Snapshot(ctx context.Context) Snapshot {
 	return snapshot
 }
 
-func (reader macReader) Quiet(ctx context.Context, window time.Duration) (Delta, error) {
+func (reader macReader) Quiet(ctx context.Context, device string, window time.Duration) (Delta, error) {
 	type busy struct {
 		percent float64
 		ok      bool
@@ -107,7 +108,7 @@ func (reader macReader) Quiet(ctx context.Context, window time.Duration) (Delta,
 		result <- busy{share, ok && found}
 	}()
 
-	delta, err := quiet(ctx, reader, window)
+	delta, err := quiet(ctx, reader, device, window)
 	if err != nil {
 		return delta, err
 	}

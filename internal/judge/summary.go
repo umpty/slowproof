@@ -44,8 +44,10 @@ type Series struct {
 	AtLeastMin    int
 	Days          int
 	BelowMinDays  int
-	Window        *Window
-	Hours         [hoursPerDay]HourStat
+	// PortKbit is the payload speed of the slowest port among these results, in kbit/s.
+	PortKbit int64
+	Window   *Window
+	Hours    [hoursPerDay]HourStat
 }
 
 // Summary is everything the report states about the runs of a period.
@@ -61,6 +63,8 @@ type Summary struct {
 	CountedUp   Series
 	AsideDown   Series
 	AsideUp     Series
+	// Outside is what the record holds beyond the period of this summary.
+	Outside Outside
 }
 
 type sample struct {
@@ -85,7 +89,7 @@ func Summarize(runs []record.Run, contract *record.Contract) Summary {
 		case GroupCounted:
 			countedDown = append(countedDown, sample{run, run.DownBps})
 			countedUp = append(countedUp, sample{run, run.UpBps})
-		case GroupSetAside:
+		case GroupSetAside, GroupOtherTraffic:
 			asideDown = append(asideDown, sample{run, run.DownBps})
 			asideUp = append(asideUp, sample{run, run.UpBps})
 		case GroupManual, GroupNotMeasured, GroupFailed:
@@ -93,10 +97,10 @@ func Summarize(runs []record.Run, contract *record.Contract) Summary {
 	}
 
 	summary.Days = len(days)
-	summary.CountedDown = series(countedDown, contract.Down, contract.SharePercent)
-	summary.CountedUp = series(countedUp, contract.Up, contract.SharePercent)
-	summary.AsideDown = series(asideDown, contract.Down, contract.SharePercent)
-	summary.AsideUp = series(asideUp, contract.Up, contract.SharePercent)
+	summary.CountedDown = series(countedDown, contract.Down)
+	summary.CountedUp = series(countedUp, contract.Up)
+	summary.AsideDown = series(asideDown, contract.Down)
+	summary.AsideUp = series(asideUp, contract.Up)
 
 	return summary
 }
@@ -119,21 +123,21 @@ func (summary *Summary) note(run *record.Run, days map[string]bool) {
 	}
 }
 
-// PayloadBps is a promised speed in kbit/s as the application can see it, in bit/s.
-func PayloadBps(kbit int64, sharePercent int) int64 {
-	return kbit * bitsPerKilobit * int64(sharePercent) / percent
+// Bps is a promised speed in kbit/s as bit/s. The promise is the speed of the payload.
+func Bps(kbit int64) int64 {
+	return kbit * bitsPerKilobit
 }
 
-func series(samples []sample, promised record.Speeds, share int) Series {
+func series(samples []sample, promised record.Speeds) Series {
 	var result Series
 
 	if len(samples) == 0 {
 		return result
 	}
 
-	maxBps := PayloadBps(promised.Max, share)
-	normalBps := PayloadBps(promised.Normal, share)
-	minBps := PayloadBps(promised.Min, share)
+	maxBps := Bps(promised.Max)
+	normalBps := Bps(promised.Normal)
+	minBps := Bps(promised.Min)
 	days := make(map[string]bool)
 	belowDays := make(map[string]bool)
 	perHour := make([][]int64, hoursPerDay)
@@ -143,6 +147,8 @@ func series(samples []sample, promised record.Speeds, share int) Series {
 	for _, one := range samples {
 		speeds = append(speeds, one.bps)
 		days[one.run.Day] = true
+
+		result.PortKbit = slowerPort(result.PortKbit, one.run.Around.LinkMbit)
 		hour := one.run.At.Hour()
 		perHour[hour] = append(perHour[hour], one.bps)
 
@@ -254,4 +260,64 @@ func Wilson(hits, total int) (low, high float64) {
 // Mbit writes a speed in bit/s as Mbit/s with at most one decimal.
 func Mbit(bps int64) float64 {
 	return math.Round(float64(bps)/bitsPerMbit*decimalShift) / decimalShift
+}
+
+// Outside is what the record holds that is not in the period of a report.
+type Outside struct {
+	Runs        int
+	FirstDay    string
+	LastDay     string
+	Counted     int
+	ReachedDown int
+	ReachedUp   int
+}
+
+// OutsideOf describes runs that a report does not hold, each judged under its own contract: how many there are,
+// from when to when, and how many of the counted ones reached the normal speed.
+func OutsideOf(runs []record.Run, contracts map[int64]*record.Contract) Outside {
+	var outside Outside
+
+	for index := range runs {
+		run := &runs[index]
+		outside.Runs++
+
+		if outside.FirstDay == "" || run.Day < outside.FirstDay {
+			outside.FirstDay = run.Day
+		}
+
+		if run.Day > outside.LastDay {
+			outside.LastDay = run.Day
+		}
+
+		contract := contracts[run.ContractID]
+		if contract == nil || Judge(run, contract).Group != GroupCounted {
+			continue
+		}
+
+		outside.Counted++
+
+		if run.DownBps >= Bps(contract.Down.Normal) {
+			outside.ReachedDown++
+		}
+
+		if run.UpBps >= Bps(contract.Up.Normal) {
+			outside.ReachedUp++
+		}
+	}
+
+	return outside
+}
+
+// slowerPort keeps the lower of the payload speed so far and that of a port, unless the speed of the port is unknown.
+func slowerPort(sofar int64, linkMbit int) int64 {
+	if linkMbit <= 0 {
+		return sofar
+	}
+
+	port := PortPayloadKbit(linkMbit)
+	if sofar == 0 || port < sofar {
+		return port
+	}
+
+	return sofar
 }

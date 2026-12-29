@@ -41,7 +41,9 @@ type Environment struct {
 	Clock      measure.Clock
 	Machine    around.Reader
 	Tester     measure.Tester
-	HTTP       *http.Client
+	// Route finds the interface that carries a connection. The program uses the answer of the system.
+	Route func(ctx context.Context, remote string) (name string, loopback bool)
+	HTTP  *http.Client
 }
 
 // Real is the environment of the computer the program runs on.
@@ -54,7 +56,7 @@ func Real(version string) *Environment {
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
 		Terminal:   err == nil && info.Mode()&os.ModeCharDevice != 0,
 		Executable: executable, GOOS: runtime.GOOS, Version: version,
-		Clock: measure.SystemClock{}, Machine: around.New(), Tester: ndt7.NewMeter(),
+		Clock: measure.SystemClock{}, Machine: around.New(), Tester: ndt7.NewMeter(), Route: around.Route,
 		HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: handshakeTimeout}},
 	}
 }

@@ -27,7 +27,7 @@ const (
 	eveningBase    = 0.4
 	eveningRange   = 0.55
 	overDelivery   = 1.2
-	uploadBase     = 0.9
+	uploadBase     = 0.97
 	uploadRange    = 0.1
 	seconds        = 6
 	bitsPerByte    = 8
@@ -81,7 +81,7 @@ func one(contract *record.Contract, at time.Time, generator *rand.Rand) record.R
 		factor = eveningBase + generator.Float64()*eveningRange
 	}
 
-	payload := float64(contract.SharePercent) / percent * kbit
+	payload := float64(kbit)
 	run.DownBps = int64(float64(contract.Down.Normal) * payload * factor * overDelivery)
 	run.UpBps = int64(float64(contract.Up.Normal) * payload * (uploadBase + generator.Float64()*uploadRange))
 	run.DownBytes, run.UpBytes = run.DownBps/bitsPerByte*seconds, run.UpBps/bitsPerByte*seconds

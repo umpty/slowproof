@@ -2,12 +2,15 @@ package ndt7_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -478,6 +481,7 @@ func TestReasonNamesTheKindOfFailure(t *testing.T) {
 		"refused":  {ndt7.ErrRefused, record.ReasonRefused},
 		"protocol": {ndt7.ErrProtocol, record.ReasonProtocol},
 		"address":  {ndt7.ErrAddress, record.ReasonProtocol},
+		"cert":     {&tls.CertificateVerificationError{Err: errors.New("unknown authority")}, record.ReasonProtocol}, //nolint:err113 // a value for a test
 		"dns":      {dnsErr, record.ReasonDNS},
 		"timeout":  {context.DeadlineExceeded, record.ReasonTimeout},
 		"canceled": {context.Canceled, record.ReasonInterrupted},
@@ -533,4 +537,96 @@ func noError(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCombineDividesAllBytesByTheWholeTime(t *testing.T) {
+	t.Parallel()
+
+	second := time.Second
+	results := []ndt7.Result{
+		{Bytes: 100_000_000, Moved: 100_000_000, Elapsed: 10 * second},
+		{Bytes: 100_000_000, Moved: 100_000_000, Elapsed: 10 * second},
+		{Bytes: 100_000_000, Moved: 100_000_000, Elapsed: 2 * second},
+		{Bytes: 100_000_000, Moved: 100_000_000, Elapsed: 2 * second},
+	}
+
+	got := ndt7.Combine(results)
+	is(t, "bytes", got.Bytes, 400_000_000)
+	is(t, "time", got.Elapsed, 10*second)
+	is(t, "speed in bit/s, not the sum of the speeds of the parts", got.Bps, 320_000_000)
+	is(t, "nothing measured", ndt7.Combine(nil).Bps, 0)
+}
+
+// reporting serves an upload and reports what it chooses, in the form of the server of M-Lab.
+func reporting(t *testing.T, share float64) string {
+	t.Helper()
+
+	running := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, err := websocket.Accept(writer, request, &websocket.AcceptOptions{Subprotocols: []string{ndt7.Subprotocol}})
+		if err != nil {
+			return
+		}
+
+		conn.SetReadLimit(-1)
+
+		var received int64
+
+		started := time.Now()
+		last := started
+
+		for {
+			_, data, err := conn.Read(request.Context())
+			if err != nil {
+				return
+			}
+
+			received += int64(len(data))
+
+			if time.Since(last) > 50*time.Millisecond {
+				last = time.Now()
+				message := fmt.Sprintf(`{"TCPInfo":{"BytesReceived":%d,"ElapsedTime":%d}}`, int64(float64(received)*share), time.Since(started).Microseconds())
+				conn.Write(request.Context(), websocket.MessageText, []byte(message)) //nolint:errcheck,gosec // a test server
+			}
+		}
+	}))
+	t.Cleanup(running.Close)
+
+	return "ws://" + running.Listener.Addr().String() + ndt7.UploadPath
+}
+
+func TestUploadTakesWhatTheServerSaidItReceivedInTheFormOfMLab(t *testing.T) {
+	t.Parallel()
+
+	address := reporting(t, 0.5)
+
+	up, err := ndt7.NewMeter().Upload(t.Context(), address, ndt7.Options{Seconds: 1, MaxBytes: 1 << 40, Connections: 1})
+	noError(t, err)
+	is(t, "the server reported something", up.Bytes > 0, true)
+	is(t, "the speed follows the report, not what was sent", float64(up.Bytes) < float64(up.Moved)*0.75, true)
+}
+
+func TestTheRealMessageOfNdtServerIsRead(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile("testdata/ndt-server-upload-message.json")
+	noError(t, err)
+
+	var measurement ndt7.Measurement
+
+	noError(t, json.Unmarshal(data, &measurement))
+
+	info, ok := measurement.Counted()
+	is(t, "found", ok, true)
+	is(t, "bytes", info.NumBytes, 973221197)
+	is(t, "microseconds", info.ElapsedTime, 1522964)
+
+	var own ndt7.Measurement
+
+	noError(t, json.Unmarshal([]byte(`{"AppInfo":{"ElapsedTime":5,"NumBytes":7},"TCPInfo":{"BytesReceived":9,"ElapsedTime":11}}`), &own))
+
+	info, _ = own.Counted()
+	is(t, "AppInfo comes first", info.NumBytes, 7)
+
+	_, ok = (&ndt7.Measurement{}).Counted()
+	is(t, "an empty message", ok, false)
 }

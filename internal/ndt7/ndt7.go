@@ -35,6 +35,26 @@ var (
 // Measurement is the part of a measurement message that the program reads. The server sends more.
 type Measurement struct {
 	AppInfo *AppInfo `json:"AppInfo,omitempty"`
+	TCPInfo *TCPInfo `json:"TCPInfo,omitempty"`
+}
+
+// TCPInfo is what the kernel of the sender saw. The server of M-Lab sends this and no AppInfo.
+type TCPInfo struct {
+	BytesReceived int64 `json:"BytesReceived"`
+	ElapsedTime   int64 `json:"ElapsedTime"`
+}
+
+// Counted is what the sender of a measurement says it received and in how many microseconds. AppInfo comes first
+// because it counts the payload; the server of M-Lab sends only TCPInfo.
+func (measurement *Measurement) Counted() (info AppInfo, ok bool) {
+	switch {
+	case measurement.AppInfo != nil && measurement.AppInfo.ElapsedTime > 0:
+		return *measurement.AppInfo, true
+	case measurement.TCPInfo != nil && measurement.TCPInfo.ElapsedTime > 0:
+		return AppInfo{ElapsedTime: measurement.TCPInfo.ElapsedTime, NumBytes: measurement.TCPInfo.BytesReceived}, true
+	default:
+		return AppInfo{}, false
+	}
 }
 
 // AppInfo is what the application layer of the sender saw: microseconds since the start, and bytes.
@@ -67,6 +87,24 @@ func CheckAddress(raw string) (*url.URL, error) {
 	}
 }
 
+// Loopback says whether a host name or address is this computer.
+func Loopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+
+	address, err := netip.ParseAddr(host)
+
+	return err == nil && address.IsLoopback()
+}
+
+// Private says whether a host written as an address is in a private network.
+func Private(host string) bool {
+	address, err := netip.ParseAddr(host)
+
+	return err == nil && (address.IsPrivate() || address.IsLinkLocalUnicast())
+}
+
 func localHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -94,6 +132,16 @@ func (target Target) Host() string {
 	}
 
 	return address.Hostname()
+}
+
+// HostPort is the host and port of the server, with the port of the scheme when the address names none.
+func (target Target) HostPort() string {
+	address, err := url.Parse(target.Download)
+	if err != nil {
+		return ""
+	}
+
+	return hostPort(address)
 }
 
 // WithPath builds the two addresses of a server from its base address and an optional token.

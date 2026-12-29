@@ -17,25 +17,30 @@ func New() Reader { //nolint:ireturn // each system has its own reader behind on
 	return linuxReader{files: procfs{root: os.DirFS("/")}}
 }
 
-func (reader linuxReader) Link(_ context.Context) Link {
-	name, found := reader.files.defaultInterface()
-	if !found {
+func (reader linuxReader) Link(_ context.Context, iface string) Link {
+	if iface == "" {
 		return Link{Kind: record.LinkUnknown}
 	}
 
-	return reader.files.link(name)
+	return reader.files.link(iface)
 }
 
-func (reader linuxReader) Snapshot(_ context.Context) Snapshot {
+func (reader linuxReader) Default(_ context.Context) string {
+	name, _ := reader.files.defaultInterface()
+
+	return name
+}
+
+func (reader linuxReader) Snapshot(_ context.Context, iface string) Snapshot {
 	snapshot := Snapshot{At: time.Now(), CPU: reader.files.ticks()}
 
-	if name, found := reader.files.defaultInterface(); found && validName(name) {
-		snapshot.Counters = reader.files.counters(name)
+	if validName(iface) {
+		snapshot.Counters = reader.files.counters(iface)
 	}
 
 	return snapshot
 }
 
-func (reader linuxReader) Quiet(ctx context.Context, window time.Duration) (Delta, error) {
-	return quiet(ctx, reader, window)
+func (reader linuxReader) Quiet(ctx context.Context, iface string, window time.Duration) (Delta, error) {
+	return quiet(ctx, reader, iface, window)
 }

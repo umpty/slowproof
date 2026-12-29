@@ -19,7 +19,7 @@ runs the lint, tests and audit of CI. `make fmt` formats. A change is ready when
 
 `lab/run.sh` runs three weeks of simulated days in two containers over a link that `tc netem` makes slow: the server of this program in one, the client in the other, each with at most 1.5 processors and 512 MB. The calendar is simulated and the transfers are real. Days with Wi-Fi, a busy processor, other traffic, a server that is down, a computer that sleeps and a program killed with signal 9 follow, and the script checks every run against what was done to the link. It needs Docker and takes about ten minutes. Run it by hand, at low priority, one at a time: it is not part of `make check`.
 
-On a computer that is also used for other work the processor of the container is not the processor that `/proc/stat` shows, so the lab lays "a busy processor" and "Wi-Fi" over the reading of the link and the processor. Everything else is read from the container.
+A container reads `/proc/stat` of the machine that holds it, which is busy with other work, so the lab lays the processor ("quiet", or "busy" on its day) and "Wi-Fi" over the reading. Everything else is read from the container.
 
 ## Budgets
 
@@ -30,3 +30,9 @@ done
 ```
 
 with a database that holds 360 invented runs, and the median of the real times.
+
+## The real server of M-Lab
+
+`lab/ndt.sh` builds the real `ndt-server` and the official `ndt7-client` in a container, makes the link slow with `tc netem` at 10, 100 and 900 Mbit/s, and wants this client within 5 % of the official one in both directions. Nothing leaves the container. The part that does not need `tc` also runs in CI (`.github/workflows/ndt-server.yml`): `go test -tags ndtserver -run TestRealNdtServer ./internal/ndt7` with `NDT_SERVER` naming the built server.
+
+`lab/margin.sh` measures how many bytes the interface counts for each byte of payload on links that lose 0, 1, 3 and 5 % of the packets. The allowance for traffic during a test (`judge.AllowancePercent`) comes from it: 1.08 to 1.39 times the payload were seen, so the allowance is 40 %.

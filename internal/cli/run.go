@@ -53,7 +53,7 @@ func run(ctx context.Context, arguments []string, env *Environment) error {
 		}
 
 		runner := &measure.Runner{
-			Store: opened, Clock: env.Clock, Machine: env.Machine, Tester: env.Tester,
+			Store: opened, Clock: env.Clock, Machine: env.Machine, Tester: env.Tester, Route: env.Route,
 			Locate: func(ctx context.Context) ([]ndt7.Target, error) {
 				return ndt7.Locate(ctx, env.HTTP, base, "slowproof/"+env.Version)
 			},
@@ -106,7 +106,8 @@ func reasonWords(reason string) string {
 		record.ReasonInterrupted: "the program was stopped", record.ReasonDNS: "the name of the server was not found",
 		record.ReasonConnect: "no connection to the server", record.ReasonTimeout: "the test took too long",
 		record.ReasonAborted: "the connection broke", record.ReasonProtocol: "the server did not answer as a test server",
-		record.ReasonServerUnknown: "no server could be used",
+		record.ReasonServerUnknown: "no server could be used", record.ReasonUnreachable: "the test server was not reachable",
+		record.ReasonServerLocal: "the test server is on this computer",
 	}
 
 	return words[reason]
@@ -124,13 +125,13 @@ func describeRun(run *record.Run, current *record.Contract) string {
 			return text + "counted"
 		case judge.GroupManual:
 			return text + "outside the plan, not counted"
-		case judge.GroupFailed, judge.GroupNotMeasured, judge.GroupSetAside:
+		case judge.GroupFailed, judge.GroupNotMeasured, judge.GroupSetAside, judge.GroupOtherTraffic:
 			names := make([]string, 0, len(verdict.Reasons))
 			for _, reason := range verdict.Reasons {
 				names = append(names, string(reason))
 			}
 
-			return text + "set aside (" + strings.Join(names, ", ") + ")"
+			return text + "not counted (" + strings.Join(names, ", ") + ")"
 		}
 	case record.StateFailed:
 		return "failed: " + reasonWords(run.Reason)
@@ -204,8 +205,8 @@ func showRecord(ctx context.Context, opened *store.Store, settings *store.Settin
 	}
 
 	tally := judge.Count(runs, contracts)
-	outf(env.Stdout, "Runs: %d (counted %d, set aside %d, failed %d, not measured %d, outside the plan %d)\n", tally.Total,
-		tally.Group[judge.GroupCounted], tally.Group[judge.GroupSetAside], tally.Group[judge.GroupFailed], tally.Group[judge.GroupNotMeasured], tally.Group[judge.GroupManual])
+	outf(env.Stdout, "Runs: %d (counted %d, other traffic %d, set aside %d, failed %d, not measured %d, outside the plan %d)\n", tally.Total,
+		tally.Group[judge.GroupCounted], tally.Group[judge.GroupOtherTraffic], tally.Group[judge.GroupSetAside], tally.Group[judge.GroupFailed], tally.Group[judge.GroupNotMeasured], tally.Group[judge.GroupManual])
 
 	if next, found, nextErr := opened.NextSlot(ctx, now); nextErr == nil && found {
 		outf(env.Stdout, "Next planned test: %s\n", next.In(now.Location()).Format(time.DateTime))
