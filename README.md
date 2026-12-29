@@ -6,8 +6,6 @@ Measures an internet connection for weeks and writes a report that says what was
 
 For the strongest proof: one computer on a cable, every other device in the home switched off, and nothing else running on the computer. The program cannot see other devices, and a provider will name them first.
 
-Not released yet.
-
 ## Install and update
 
 Linux and macOS:
@@ -23,8 +21,6 @@ Windows:
 ```
 
 Run the same command again to update. With Homebrew: `brew install umpty/tap/slowproof` and `brew upgrade`.
-
-Until the first release, `make build` puts a binary for each system in `dist/`.
 
 ## Usage
 
