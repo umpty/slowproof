@@ -84,6 +84,7 @@ li { margin-bottom: 0.35rem; }
 .chart .tick { fill: var(--muted); font: 18px var(--face); }
 .chart .title { fill: var(--ink); font: 600 19px var(--face); }
 .chart .end { text-anchor: end; }
+.chart .name { stroke: var(--paper); stroke-width: 6; stroke-linejoin: round; paint-order: stroke; }
 .chart .dot { fill: var(--counted); }
 .chart .aside { fill: none; stroke: var(--aside); stroke-width: 1.5; }
 .chart .bar { fill: var(--counted); }

@@ -197,7 +197,7 @@ func newLab(t *testing.T, server string) *lab {
 	}
 	l.runner = &measure.Runner{
 		Store: opened, Clock: l.clock, Machine: l.machine, Tester: l.tester, Idle: time.Millisecond,
-		Route: func(context.Context, string) (string, bool) { return "eth7", false },
+		Route: func(context.Context, string) around.Path { return around.Path{Iface: "eth7"} },
 		Locate: func(context.Context) ([]ndt7.Target, error) {
 			l.locates++
 

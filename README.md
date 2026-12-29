@@ -55,7 +55,7 @@ slowproof server --url wss://test.example.org --token-file ~/.slowproof-token
 slowproof server --mlab
 ```
 
-Nothing is sent to M-Lab, and its servers are not asked, until `--mlab` was answered with yes. In a script, `--yes` answers. A server on this computer is refused. A server in a private network is accepted, and every result is then set aside, because it would measure the home network.
+Nothing is sent to M-Lab, and its servers are not asked, until `--mlab` was answered with yes. In a script, `--yes` answers. A server on this computer is refused. A server in a private network is accepted, and every result is then set aside, because it would measure the home network. For a server reached by a name, the address the name leads to at that moment decides.
 
 Let the system call it every quarter of an hour. Each call finds out whether a planned test is due, which costs next to nothing. `slowproof timer` prints the file and installs nothing. On Linux with systemd:
 
@@ -104,7 +104,7 @@ Every run is in exactly one group, and the groups add up to the number of runs:
 | Group | Meaning |
 |---|---|
 | Counted | Measured over a cable of known speed that can show the normal speed, to a server that is not in the home, with the processor under 50 % before and 70 % during the test, and no other traffic seen on this computer. Only these results are held against the provider |
-| Other traffic on this computer | The computer itself counted more traffic than the test carried: before or after the test, or during it beyond an allowance of 40 % for headers, buffers and packets sent again. Shown with the reason, and not held against the provider |
+| Other traffic on this computer | The computer itself counted more traffic than the test carried: before or after the test, or during it beyond what the system counted for the connections of the test itself (resent packets included) plus 5 %. Where the system does not give that count, the allowance is 40 % of the payload, and the report says how much other traffic can then stay unseen. Shown with the reason, and not held against the provider |
 | Not counted | Wi-Fi, a route through a VPN or another virtual link, another link, a port that cannot show the normal speed, a server in the home, a busy processor, or something that could not be read. The result could be the cause |
 | Failed | The test did not finish because of the connection. The report says whether the cable was quiet, not why it failed |
 | Not measured | slowproof was not running (the computer off, asleep or the user logged out), the computer slept during the test, the program was stopped, the data limit of the month, or the server refused, could not be reached or did not answer as a test server (a certificate that is not right is that too) |

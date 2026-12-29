@@ -46,6 +46,12 @@ type Surroundings struct {
 	IdleAfterTx int64
 	ForeignDown int64
 	ForeignUp   int64
+	// OwnDown and OwnUp are what the system counted for the connections of the test itself, and record.Unknown when it
+	// does not say.
+	OwnDown int64
+	OwnUp   int64
+	// ServerPrivate says that the address of the test server is this computer or in a private network.
+	ServerPrivate bool
 }
 
 // Origin tells whether a run was planned or asked for.

@@ -24,7 +24,7 @@ var (
 )
 
 const (
-	schemaVersion = 1
+	schemaVersion = 2
 	busyMillis    = 10000
 	dirMode       = 0o700
 	fileMode      = 0o600
@@ -129,12 +129,24 @@ func (store *Store) migrate(ctx context.Context) error {
 		return nil
 	}
 
+	if version == 1 {
+		if _, err := store.db.ExecContext(ctx, upgradeFromOne); err != nil {
+			return fmt.Errorf("adding the counts of the system: %w", err)
+		}
+	}
+
 	if _, err := store.db.ExecContext(ctx, schema+fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)); err != nil {
 		return fmt.Errorf("making the tables: %w", err)
 	}
 
 	return nil
 }
+
+const upgradeFromOne = `
+ALTER TABLE run ADD COLUMN own_down INTEGER NOT NULL DEFAULT -1;
+ALTER TABLE run ADD COLUMN own_up INTEGER NOT NULL DEFAULT -1;
+ALTER TABLE run ADD COLUMN server_private INTEGER NOT NULL DEFAULT 0;
+`
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -154,7 +166,8 @@ CREATE TABLE IF NOT EXISTS run (
 	down_bps INTEGER NOT NULL, up_bps INTEGER NOT NULL, down_bytes INTEGER NOT NULL, up_bytes INTEGER NOT NULL,
 	data_bytes INTEGER NOT NULL, rtt_ms REAL NOT NULL,
 	link TEXT NOT NULL, link_mbit INTEGER NOT NULL, cpu_before REAL NOT NULL, cpu_during REAL NOT NULL,
-	idle_rx INTEGER NOT NULL, idle_tx INTEGER NOT NULL, idle_after_rx INTEGER NOT NULL, idle_after_tx INTEGER NOT NULL, foreign_down INTEGER NOT NULL, foreign_up INTEGER NOT NULL
+	idle_rx INTEGER NOT NULL, idle_tx INTEGER NOT NULL, idle_after_rx INTEGER NOT NULL, idle_after_tx INTEGER NOT NULL, foreign_down INTEGER NOT NULL, foreign_up INTEGER NOT NULL,
+	own_down INTEGER NOT NULL DEFAULT -1, own_up INTEGER NOT NULL DEFAULT -1, server_private INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS run_day ON run (day);
 `

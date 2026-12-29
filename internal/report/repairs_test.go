@@ -144,8 +144,8 @@ func TestTheMethodListsEveryWayTheTestsWereMade(t *testing.T) {
 
 	page := renderWith(t, runs, contract(), judge.Outside{}, &report.Options{Lang: "en"})
 
-	contains(t, "the page", page, "30 runs: 1 connection(s), 6 seconds per direction")
-	contains(t, "the page", page, "10 runs: 8 connection(s), 15 seconds per direction")
+	contains(t, "the page", page, "30 runs: 1 connection, 6 seconds per direction")
+	contains(t, "the page", page, "10 runs: 8 connections, 15 seconds per direction")
 	contains(t, "the page", page, "A single connection can measure less than the line gives")
 	contains(t, "the page", page, "Test servers used by the counted results: 6")
 	contains(t, "the page", page, "30 runs with M-Lab")

@@ -24,7 +24,7 @@ func CSVHeader() []string {
 		"time", "planned_time", columnDay, "origin", "state", "group", "set_aside_reasons", "cause", "download_mbit", "upload_mbit",
 		"download_bytes", "upload_bytes", "data_bytes", "rtt_ms", "seconds", "connections", "server_kind", ColumnServerHost,
 		"link", "link_mbit", "cpu_before_percent", "cpu_during_percent", "idle_rx_mbit", "idle_tx_mbit", "idle_after_rx_mbit", "idle_after_tx_mbit",
-		"foreign_down_mbit", "foreign_up_mbit", "contract",
+		"foreign_down_mbit", "foreign_up_mbit", "own_down_bytes", "own_up_bytes", "server_private", "contract",
 	}
 }
 
@@ -57,7 +57,7 @@ func CSV(out io.Writer, runs []record.Run, contracts map[int64]*record.Contract,
 			number(run.DownBytes), number(run.UpBytes), number(run.DataBytes), decimal(run.RTTMillis), number(int64(run.Seconds)),
 			number(int64(run.Connections)), run.ServerKind, host, string(around.Link), unknownInt(int64(around.LinkMbit)),
 			decimal(around.CPUBefore), decimal(around.CPUDuring), rate(around.IdleRx), rate(around.IdleTx), rate(around.IdleAfterRx), rate(around.IdleAfterTx),
-			rate(around.ForeignDown), rate(around.ForeignUp), number(run.ContractID),
+			rate(around.ForeignDown), rate(around.ForeignUp), unknownInt(around.OwnDown), unknownInt(around.OwnUp), strconv.FormatBool(around.ServerPrivate), number(run.ContractID),
 		}
 
 		if err := writer.Write(fields); err != nil {

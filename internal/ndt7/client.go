@@ -45,7 +45,10 @@ type Result struct {
 	// Bps is the sum of the speeds of the connections.
 	Bps int64
 	// Moved is what was sent or received at this side, which is what the data limit counts.
-	Moved   int64
+	Moved int64
+	// Wire is what the system counted for the connections of the test, resent packets and headers included. It is
+	// record.Unknown when the system does not say.
+	Wire    int64
 	Elapsed time.Duration
 }
 
@@ -58,7 +61,7 @@ type Meter struct {
 func NewMeter() *Meter {
 	transport := &http.Transport{
 		Proxy:               nil,
-		DialContext:         (&net.Dialer{Timeout: dialTimeout}).DialContext,
+		DialContext:         dialCounted,
 		TLSHandshakeTimeout: dialTimeout,
 		MaxIdleConns:        1,
 		DisableKeepAlives:   true,
@@ -74,9 +77,11 @@ func (*Meter) RTT(ctx context.Context, raw string) (time.Duration, error) {
 		return 0, err
 	}
 
-	shortest := time.Duration(0)
-
-	var last error
+	var (
+		shortest time.Duration
+		reached  bool
+		last     error
+	)
 
 	for range rttTries {
 		started := time.Now()
@@ -97,12 +102,12 @@ func (*Meter) RTT(ctx context.Context, raw string) (time.Duration, error) {
 			continue
 		}
 
-		if shortest == 0 || took < shortest {
-			shortest = took
+		if !reached || took < shortest {
+			shortest, reached = took, true
 		}
 	}
 
-	if shortest == 0 {
+	if !reached {
 		return 0, fmt.Errorf("connecting to %s: %w", address.Hostname(), last)
 	}
 
@@ -151,9 +156,10 @@ func parallel(ctx context.Context, address string, options Options, one phase) (
 // from the first start to the last end: connections that stop early must not leave their share of the line to the
 // others and be counted again.
 func Combine(results []Result) Result {
-	var total Result
+	total := Result{Wire: 0}
 
 	for _, result := range results {
+		total.Wire = addWire(total.Wire, result.Wire)
 		total.Bytes += result.Bytes
 		total.Moved += result.Moved
 		total.Elapsed = max(total.Elapsed, result.Elapsed)
@@ -164,6 +170,14 @@ func Combine(results []Result) Result {
 	}
 
 	return total
+}
+
+func addWire(sum, wire int64) int64 {
+	if sum < 0 || wire < 0 {
+		return record.Unknown
+	}
+
+	return sum + wire
 }
 
 func (meter *Meter) dial(ctx context.Context, address string) (*websocket.Conn, error) {
@@ -205,9 +219,11 @@ func classifyDial(err error, response *http.Response) error {
 }
 
 func (meter *Meter) downloadOne(ctx context.Context, address string, options Options) (Result, error) {
+	ctx, counter := withWire(ctx)
+
 	conn, err := meter.dial(ctx, address)
 	if err != nil {
-		return Result{}, err
+		return Result{Wire: record.Unknown}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(options.Seconds)*time.Second+closeGrace)
@@ -220,12 +236,12 @@ func (meter *Meter) downloadOne(ctx context.Context, address string, options Opt
 	if err != nil {
 		closeNow(conn)
 
-		return finish(received, elapsed, received), err
+		return finish(received, elapsed, received, counter), err
 	}
 
 	closeQuietly(conn)
 
-	return finish(received, elapsed, received), nil
+	return finish(received, elapsed, received, counter), nil
 }
 
 // receive reads until the time or the byte limit is reached. A server that ends the test with a normal close after
@@ -267,8 +283,8 @@ func closeNow(conn *websocket.Conn) {
 	conn.CloseNow()
 }
 
-func finish(bytes int64, elapsed time.Duration, moved int64) Result {
-	result := Result{Bytes: bytes, Elapsed: elapsed, Moved: moved}
+func finish(bytes int64, elapsed time.Duration, moved int64, counter *wire) Result {
+	result := Result{Bytes: bytes, Elapsed: elapsed, Moved: moved, Wire: unknownWire(counter)}
 
 	if elapsed > 0 {
 		result.Bps = int64(float64(bytes) * bitsPerByte * float64(time.Second) / float64(elapsed))
@@ -314,9 +330,11 @@ func (report *lastReport) waitFor(ctx context.Context, bytes int64) {
 }
 
 func (meter *Meter) uploadOne(ctx context.Context, address string, options Options) (Result, error) {
+	ctx, counter := withWire(ctx)
+
 	conn, err := meter.dial(ctx, address)
 	if err != nil {
-		return Result{}, err
+		return Result{Wire: record.Unknown}, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(options.Seconds)*time.Second+2*closeGrace)
@@ -344,11 +362,11 @@ func (meter *Meter) uploadOne(ctx context.Context, address string, options Optio
 
 	switch {
 	case !seen && sendErr != nil:
-		return finish(0, time.Since(started), written), fmt.Errorf("sending: %w", sendErr)
+		return finish(0, time.Since(started), written, counter), fmt.Errorf("sending: %w", sendErr)
 	case !seen:
-		return finish(0, time.Since(started), written), fmt.Errorf("%w: it reported nothing during the upload", ErrProtocol)
+		return finish(0, time.Since(started), written, counter), fmt.Errorf("%w: it reported nothing during the upload", ErrProtocol)
 	default:
-		return finish(info.NumBytes, time.Duration(info.ElapsedTime)*time.Second/microsPerSec, written), nil
+		return finish(info.NumBytes, time.Duration(info.ElapsedTime)*time.Second/microsPerSec, written, counter), nil
 	}
 }
 

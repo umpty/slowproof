@@ -1,2 +1,2 @@
 [files]
-extend-exclude = ["internal/report/words_nl.go", "internal/report/words_de.go", "internal/report/languages_test.go", "internal/ndt7/testdata/*"]
+extend-exclude = ["internal/report/words_nl.go", "internal/report/words_de.go", "internal/report/languages_test.go", "internal/report/lines_test.go", "internal/ndt7/testdata/*"]

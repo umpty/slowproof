@@ -137,6 +137,7 @@ func speedChart(text *Words, runs []record.Run, contract *record.Contract, which
 		fmt.Fprintf(out, `<circle class="%s" cx="%.1f" cy="%.1f" r="%.1f"/>`, class, sc.x(run.At.Unix()), sc.y(float64(speedOf(run, which))), dotRadius)
 	}
 
+	levelNames(out, text, &sc, &promised)
 	fmt.Fprintf(out, `<text class="tick" x="%.1f" y="%.1f">%s</text>`, marginLeft, chartHeight-labelDrop, html.EscapeString(text.Date(finished[0].Day)))
 	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s</text>`, chartWidth-marginRight, chartHeight-labelDrop, html.EscapeString(text.Date(finished[len(finished)-1].Day)))
 	out.WriteString(`</svg>`)
@@ -144,7 +145,7 @@ func speedChart(text *Words, runs []record.Run, contract *record.Contract, which
 	return template.HTML(out.String()) //nolint:gosec // every value in it is a number or was escaped above
 }
 
-// axes draws the floor, the top of the scale and the two promised speeds with their names.
+// axes draws the floor, the top of the scale and the two promised speeds. Their names come last, over the results.
 func axes(out *strings.Builder, text *Words, sc *scale, promised *record.Speeds) {
 	fmt.Fprintf(out, `<line class="axis" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, marginLeft, sc.y(0), chartWidth-marginRight, sc.y(0))
 	fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">0</text>`, marginLeft-axisGap, sc.y(0)+tickGap)
@@ -156,7 +157,17 @@ func axes(out *strings.Builder, text *Words, sc *scale, promised *record.Speeds)
 	}{{text.AxisNormal, promised.Normal}, {text.AxisMin, promised.Min}} {
 		bps := float64(judge.Bps(line.kbit))
 		fmt.Fprintf(out, `<line class="level" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, marginLeft, sc.y(bps), chartWidth-marginRight, sc.y(bps))
-		fmt.Fprintf(out, `<text class="tick end" x="%.1f" y="%.1f">%s %s</text>`, chartWidth-marginRight, sc.y(bps)-tickGap, html.EscapeString(line.name), text.Kbit(line.kbit))
+	}
+}
+
+// levelNames writes the names of the two promised speeds on the colour of the page, so that results never hide them.
+func levelNames(out *strings.Builder, text *Words, sc *scale, promised *record.Speeds) {
+	for _, line := range []struct {
+		name string
+		kbit int64
+	}{{text.AxisNormal, promised.Normal}, {text.AxisMin, promised.Min}} {
+		fmt.Fprintf(out, `<text class="tick end name" x="%.1f" y="%.1f">%s %s</text>`,
+			chartWidth-marginRight, sc.y(float64(judge.Bps(line.kbit)))-tickGap, html.EscapeString(line.name), text.Kbit(line.kbit))
 	}
 }
 
@@ -185,6 +196,8 @@ func hourChart(text *Words, series *judge.Series, promised *record.Speeds) templ
 		top := sc.y(float64(stat.Median))
 		fmt.Fprintf(out, `<rect class="bar" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>`, marginLeft+float64(hour)*step+barInset, top, step-2*barInset, sc.y(0)-top)
 	}
+
+	levelNames(out, text, &sc, promised)
 
 	for _, hour := range []int{0, hoursLabelled, 2 * hoursLabelled, 3 * hoursLabelled} {
 		fmt.Fprintf(out, `<text class="tick" x="%.1f" y="%.1f">%02d %s</text>`, marginLeft+float64(hour)*step, chartHeight-labelDrop, hour, html.EscapeString(text.AxisHour))

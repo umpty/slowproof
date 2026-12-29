@@ -307,9 +307,9 @@ func route(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	name, loopback := around.Route(t.Context(), target.HostPort())
+	path := around.Route(t.Context(), target.HostPort())
 	reader := around.New()
-	fmt.Printf("%s %s %v\n", name, reader.Link(t.Context(), name).Kind, loopback)
+	fmt.Printf("%s %s %v\n", path.Iface, reader.Link(t.Context(), path.Iface).Kind, path.Loopback)
 }
 
 // margin tests with the link as it is and prints how many bytes the interface counted for each byte of payload.
@@ -324,7 +324,7 @@ func margin(t *testing.T) {
 	}
 
 	reader := around.New()
-	name, _ := around.Route(t.Context(), target.HostPort())
+	name := around.Route(t.Context(), target.HostPort()).Iface
 	options := ndt7.Options{Seconds: 4, MaxBytes: 1 << 40, Connections: 1}
 	meter := ndt7.NewMeter()
 
@@ -339,5 +339,7 @@ func margin(t *testing.T) {
 	}
 
 	downDelta, upDelta := around.Between(first, second), around.Between(second, third)
-	fmt.Printf("down %.3f up %.3f\n", float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Moved), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Moved))
+	fmt.Printf("down %.3f up %.3f own down %.3f up %.3f\n",
+		float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Moved), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Moved),
+		float64(downDelta.RxBytes+downDelta.TxBytes)/float64(down.Wire), float64(upDelta.RxBytes+upDelta.TxBytes)/float64(up.Wire))
 }

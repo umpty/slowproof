@@ -73,6 +73,9 @@ const (
 	// the headers and the answers, data that sits in the buffers when the test stops, and packets that were sent again.
 	// Measured in the lab with 0, 1, 3 and 5 % of the packets lost: the counters stood at 1.08 to 1.39 times the payload.
 	AllowancePercent = 40
+	// WireAllowancePercent is the same when the system counted the connections of the test itself, resent packets
+	// included. Measured in the lab with up to 10 % of the packets lost: the counters stood at 0.87 to 1.00 of that count.
+	WireAllowancePercent = 5
 	// PortPayloadPercent is how much of the speed of an Ethernet port the payload of a connection can reach.
 	PortPayloadPercent = 94
 	percent            = 100
@@ -123,7 +126,7 @@ func Disturbances(run *record.Run, contract *record.Contract) []Reason {
 
 	linkReasons(found, &run.Around, contract)
 
-	if localServer(run.ServerHost) {
+	if run.Around.ServerPrivate || localServer(run.ServerHost) {
 		found[ReasonServerLocal] = true
 	}
 
