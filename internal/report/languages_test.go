@@ -20,14 +20,14 @@ func TestDutchAndGermanWriteNumbersAndDatesTheirOwnWay(t *testing.T) {
 	contains(t, "Dutch", dutch, "mediaan 840,3 Mbit/s")
 	contains(t, "Dutch", dutch, "Periode 01-01-2027 tot 10-01-2027")
 	contains(t, "Dutch", dutch, "Gemaakt met slowproof")
-	contains(t, "Dutch", dutch, "Eén verbinding")
+	contains(t, "Dutch", dutch, "Met één verbinding")
 
 	options.Lang = "de"
 	german := renderWith(t, runs, contract(), judge.Outside{}, &options)
 	contains(t, "German", german, "Median 840,3 Mbit/s")
 	contains(t, "German", german, "Zeitraum 01.01.2027 bis 10.01.2027")
 	contains(t, "German", german, "Niedrigster Wert 840,3")
-	contains(t, "German", german, "nur das Messprogramm der Bundesnetzagentur")
+	contains(t, "German", german, "(§ 57 Abs. 4 TKG)")
 
 	for name, page := range map[string]string{"Dutch": dutch, "German": german} {
 		if strings.Contains(page, "840.3") || strings.Contains(page, "2027-01") {

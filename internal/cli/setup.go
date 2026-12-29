@@ -321,7 +321,7 @@ func server(ctx context.Context, arguments []string, env *Environment) error {
 			return err
 		}
 
-		describeServer(env, &settings)
+		describeServer(ctx, env, &settings)
 
 		return nil
 	}())
@@ -413,14 +413,16 @@ func chooseOwn(settings *store.Settings, address, tokenFile string) error {
 	return nil
 }
 
-func describeServer(env *Environment, settings *store.Settings) {
+func describeServer(ctx context.Context, env *Environment, settings *store.Settings) {
 	switch settings.ServerKind {
 	case record.ServerMLab:
 		outf(env.Stdout, "Server: M-Lab, agreed on %s. Every test is published with the public address of this computer.\n", settings.MLabConsent)
 	case record.ServerOwn:
-		host := "unusable address"
+		host, private := "unusable address", false
+
 		if target, err := ndt7.WithPath(settings.ServerURL, ""); err == nil {
 			host = target.Host()
+			private = ndt7.Private(host) || env.Route != nil && env.Route(ctx, target.HostPort()).Private
 		}
 
 		token := "no token"
@@ -430,7 +432,7 @@ func describeServer(env *Environment, settings *store.Settings) {
 
 		outf(env.Stdout, "Server: your own, %s (%s)\n", sanitize(host), token)
 
-		if ndt7.Private(host) {
+		if private {
 			outln(env.Stdout, "Note: this server is in a private network, so every result is set aside: it would measure the home network and not the connection")
 		}
 	default:

@@ -29,13 +29,13 @@ func (runner *Runner) transfer(ctx context.Context, settings *store.Settings, co
 	iface := runner.Machine.Default(ctx)
 
 	var (
-		targets  []ndt7.Target
-		loopback bool
+		targets []ndt7.Target
+		path    around.Path
 	)
 
 	if own != nil {
 		targets = []ndt7.Target{*own}
-		iface, loopback = runner.route(ctx, own, iface)
+		path = runner.route(ctx, own)
 	} else {
 		found, err := runner.Locate(ctx)
 		if err != nil {
@@ -46,8 +46,14 @@ func (runner *Runner) transfer(ctx context.Context, settings *store.Settings, co
 		}
 
 		targets = found
-		iface, loopback = runner.route(ctx, &found[0], iface)
+		path = runner.route(ctx, &found[0])
 	}
+
+	if path.Iface != "" {
+		iface = path.Iface
+	}
+
+	run.Around.ServerPrivate = path.Private || path.Loopback
 
 	target := targets[0]
 	run.ServerHost = target.Host()
@@ -56,7 +62,7 @@ func (runner *Runner) transfer(ctx context.Context, settings *store.Settings, co
 		return
 	}
 
-	if loopback {
+	if path.Loopback {
 		run.State, run.Reason = record.StateNotMeasured, record.ReasonServerLocal
 		run.Detail = "the test server is on this computer, so the test would not cross the connection"
 
@@ -75,19 +81,14 @@ func (runner *Runner) transfer(ctx context.Context, settings *store.Settings, co
 	runner.directions(ctx, settings, contract, targets, iface, run, idle)
 }
 
-// route names the interface that carries the test, which is what the link and the counters are read from.
-func (runner *Runner) route(ctx context.Context, target *ndt7.Target, fallback string) (name string, loopback bool) {
+// route finds the way to the test server, which is what the link and the counters are read from.
+func (runner *Runner) route(ctx context.Context, target *ndt7.Target) around.Path {
 	find := runner.Route
 	if find == nil {
 		find = around.Route
 	}
 
-	name, loopback = find(ctx, target.HostPort())
-	if name == "" {
-		return fallback, false
-	}
-
-	return name, loopback
+	return find(ctx, target.HostPort())
 }
 
 // surroundings reads the link and watches the computer for a moment. It says false when the program was stopped.
@@ -122,7 +123,8 @@ func (runner *Runner) directions(ctx context.Context, settings *store.Settings, 
 	run.DownBps, run.DownBytes, run.DataBytes = down.Bps, down.Bytes, Moved(down.Moved)
 
 	downDelta := around.Between(first, second)
-	run.Around.ForeignDown = foreign(&downDelta, down.Moved)
+	run.Around.OwnDown = down.Wire
+	run.Around.ForeignDown = foreign(&downDelta, down.Moved, down.Wire)
 
 	if err != nil {
 		finish(run, err)
@@ -137,7 +139,8 @@ func (runner *Runner) directions(ctx context.Context, settings *store.Settings, 
 	run.UpBps, run.UpBytes, run.DataBytes = up.Bps, up.Bytes, run.DataBytes+Moved(up.Moved)
 
 	upDelta := around.Between(second, third)
-	run.Around.ForeignUp = foreign(&upDelta, up.Moved)
+	run.Around.OwnUp = up.Wire
+	run.Around.ForeignUp = foreign(&upDelta, up.Moved, up.Wire)
 	run.Around.CPUDuring = busiest(downDelta.CPU, upDelta.CPU)
 
 	if err = wrapTest(err); err != nil {
@@ -220,16 +223,20 @@ func rate(bytes int64, seconds float64) int64 {
 	return int64(float64(bytes) * bitsPerSecondPerByte / seconds)
 }
 
-// foreign is the traffic that went through the interface beyond what the test carried and the allowance for packets
-// that were sent again.
-func foreign(delta *around.Delta, moved int64) int64 {
+// foreign is the traffic that went through the interface beyond what the test carried. When the system counted what
+// the connections of the test sent and received, resent packets included, only a small allowance is left. When it
+// did not, the allowance covers the headers, the answers and the packets that were sent again.
+func foreign(delta *around.Delta, moved, wire int64) int64 {
 	if delta.RxBytes < 0 || delta.TxBytes < 0 || delta.Seconds <= 0 {
 		return record.Unknown
 	}
 
-	other := max(0, delta.RxBytes+delta.TxBytes-moved*(percent+judge.AllowancePercent)/percent)
+	own := moved * (percent + judge.AllowancePercent) / percent
+	if wire > 0 {
+		own = wire * (percent + judge.WireAllowancePercent) / percent
+	}
 
-	return rate(other, delta.Seconds)
+	return rate(max(0, delta.RxBytes+delta.TxBytes-own), delta.Seconds)
 }
 
 func busiest(first, second float64) float64 {

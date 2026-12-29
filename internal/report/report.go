@@ -109,16 +109,17 @@ func build(summary *judge.Summary, runs []record.Run, options *Options) *view {
 		made.Failed = fmt.Sprintf(text.FailedQuiet, tally.Quiet, tally.Disturbed)
 	}
 
+	facts := gather(summary, runs)
+
 	made.Directions = []direction{
-		describe(text, text.Download, down, summary, runs),
-		describe(text, text.Upload, up, summary, runs),
+		describe(text, text.Download, down, summary, runs, facts),
+		describe(text, text.Upload, up, summary, runs, facts),
 	}
 
 	made.Groups = groupRows(text, tally)
 	made.Reasons = reasonRows(text, tally, judge.GroupSetAside)
 	made.Traffic = reasonRows(text, tally, judge.GroupOtherTraffic)
 	made.Causes = causeRows(text, tally)
-	facts := gather(summary, runs)
 	made.Rules = ruleLines(text, facts)
 	made.Method = methodLines(text, summary, facts, options)
 	made.Contents = describeContents(text, options)
@@ -127,7 +128,7 @@ func build(summary *judge.Summary, runs []record.Run, options *Options) *view {
 	return made
 }
 
-func describe(text *Words, name string, which way, summary *judge.Summary, runs []record.Run) direction {
+func describe(text *Words, name string, which way, summary *judge.Summary, runs []record.Run, found *facts) direction {
 	contract := summary.Contract
 	counted, aside, promised := &summary.CountedDown, &summary.AsideDown, contract.Down
 
@@ -151,7 +152,7 @@ func describe(text *Words, name string, which way, summary *judge.Summary, runs 
 		made.Table = append(made.Table, row{level.name, []string{text.Kbit(level.kbit), reached}})
 	}
 
-	made.Lines, made.NoneYet = countedLines(text, counted, &promised)
+	made.Lines, made.NoneYet = countedLines(text, counted, &promised, found)
 
 	if aside.N > 0 {
 		made.Aside = fmt.Sprintf(text.AsideSpeed, text.Mbit(aside.Lowest), text.Mbit(aside.Median), text.Mbit(aside.Highest), aside.N)
@@ -163,7 +164,7 @@ func describe(text *Words, name string, which way, summary *judge.Summary, runs 
 	return made
 }
 
-func countedLines(text *Words, counted *judge.Series, promised *record.Speeds) (lines []string, none string) {
+func countedLines(text *Words, counted *judge.Series, promised *record.Speeds, found *facts) (lines []string, none string) {
 	if counted.N == 0 {
 		return nil, text.Nocounted
 	}
@@ -179,6 +180,9 @@ func countedLines(text *Words, counted *judge.Series, promised *record.Speeds) (
 	if counted.Window != nil {
 		lines = append(lines, fmt.Sprintf(text.Window, counted.Window.Count, counted.Window.Of, counted.Window.From, counted.Window.To))
 	}
+
+	unseen := found.unseenPercent()
+	lines = append(lines, fmt.Sprintf(text.Unseen, text.Kbit(promised.Normal*int64(unseen)/percent), unseen))
 
 	return lines, ""
 }
@@ -246,11 +250,12 @@ type facts struct {
 	rtts        []float64
 	single      bool
 	duringRead  bool
+	wired       bool
 	countedRuns int
 }
 
 func gather(summary *judge.Summary, runs []record.Run) *facts {
-	found := &facts{settings: map[[2]int]int{}, kinds: map[string]int{}, hosts: map[string]bool{}, duringRead: true}
+	found := &facts{settings: map[[2]int]int{}, kinds: map[string]int{}, hosts: map[string]bool{}, duringRead: true, wired: true}
 
 	for index := range runs {
 		run := &runs[index]
@@ -264,6 +269,7 @@ func gather(summary *judge.Summary, runs []record.Run) *facts {
 		found.hosts[run.ServerHost] = true
 		found.single = found.single || run.Connections <= 1
 		found.duringRead = found.duringRead && run.Around.CPUDuring >= 0
+		found.wired = found.wired && run.Around.OwnDown > 0 && run.Around.OwnUp > 0
 
 		if run.RTTMillis >= 0 {
 			found.rtts = append(found.rtts, run.RTTMillis)
@@ -271,6 +277,16 @@ func gather(summary *judge.Summary, runs []record.Run) *facts {
 	}
 
 	return found
+}
+
+// unseenPercent is how much of the normal speed other traffic of this computer can have during a test without being
+// seen: what the rules let pass beyond what the test itself carried.
+func (found *facts) unseenPercent() int {
+	if found.wired {
+		return judge.WireAllowancePercent + judge.TrafficDuringPercent
+	}
+
+	return judge.AllowancePercent + judge.TrafficDuringPercent
 }
 
 func (found *facts) medianRTT(text *Words) string {
@@ -298,21 +314,24 @@ func (found *facts) hostNames() string {
 }
 
 func ruleLines(text *Words, found *facts) []string {
-	processor := text.RuleCPUBefore
-
 	lines := []string{text.RuleLink, text.RuleServer}
 
-	if found.duringRead {
-		processor = text.RuleCPU
-		lines = append(lines, fmt.Sprintf(processor, int(judge.CPUBeforeLimit), int(judge.CPUDuringLimit)))
-	} else {
-		lines = append(lines, fmt.Sprintf(processor, int(judge.CPUBeforeLimit)))
+	if found.countedRuns == 0 {
+		return append(lines, text.RuleSpeed)
 	}
 
-	return append(lines,
-		fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, judge.TrafficFloorBps/bitsPerMbit),
-		fmt.Sprintf(text.RuleDuring, judge.AllowancePercent, judge.TrafficDuringPercent),
-		text.RuleSpeed)
+	if found.duringRead {
+		lines = append(lines, fmt.Sprintf(text.RuleCPU, int(judge.CPUBeforeLimit), int(judge.CPUDuringLimit)))
+	} else {
+		lines = append(lines, fmt.Sprintf(text.RuleCPUBefore, int(judge.CPUBeforeLimit)))
+	}
+
+	during := fmt.Sprintf(text.RuleDuring, judge.AllowancePercent, judge.TrafficDuringPercent)
+	if found.wired {
+		during = fmt.Sprintf(text.RuleWire, judge.WireAllowancePercent, judge.TrafficDuringPercent)
+	}
+
+	return append(lines, fmt.Sprintf(text.RuleTraffic, judge.TrafficPercent, judge.TrafficFloorBps/bitsPerMbit), during, text.RuleSpeed)
 }
 
 func methodLines(text *Words, summary *judge.Summary, found *facts, options *Options) []string {
@@ -326,10 +345,12 @@ func methodLines(text *Words, summary *judge.Summary, found *facts, options *Opt
 	slices.SortFunc(keys, func(first, second [2]int) int { return found.settings[second] - found.settings[first] })
 
 	for _, key := range keys {
-		lines = append(lines, fmt.Sprintf(text.MethodRuns, found.settings[key], key[0], key[1]))
+		lines = append(lines, fmt.Sprintf(text.MethodRuns, found.settings[key], text.Connections(key[0]), key[1]))
 	}
 
-	lines = append(lines, fmt.Sprintf(text.MethodRTT, found.medianRTT(text)))
+	if len(found.rtts) > 0 {
+		lines = append(lines, fmt.Sprintf(text.MethodRTT, found.medianRTT(text)))
+	}
 
 	if found.single {
 		lines = append(lines, text.SingleConn)
@@ -343,13 +364,15 @@ func methodLines(text *Words, summary *judge.Summary, found *facts, options *Opt
 		lines = append(lines, fmt.Sprintf(text.ServerOwn, count))
 	}
 
-	lines = append(lines, fmt.Sprintf(text.ServerHosts, len(found.hosts)))
+	if len(found.hosts) > 0 {
+		lines = append(lines, fmt.Sprintf(text.ServerHosts, len(found.hosts)))
+	}
 
 	if names := found.hostNames(); options.IncludeServer && names != "" {
 		lines = append(lines, fmt.Sprintf(text.ServersMany, names))
 	}
 
-	return append(lines, text.Times, fmt.Sprintf(text.Data, record.FormatSize(summary.DataBytes)))
+	return append(lines, text.Times, fmt.Sprintf(text.Data, strings.Replace(record.FormatSize(summary.DataBytes), ".", text.Decimal, 1)))
 }
 
 func describeContents(text *Words, options *Options) []string {
@@ -390,6 +413,29 @@ func Lines(summary *judge.Summary, runs []record.Run, options *Options) []string
 // ContentLines says what the report holds, in English, for the terminal.
 func ContentLines(options *Options) []string {
 	return describeContents(words(langEn), options)
+}
+
+// Texts returns every text of a language by its name: the fixed texts, the reasons and the causes.
+func Texts(lang string) map[string]string {
+	chosen := words(lang)
+	text := reflect.ValueOf(*chosen)
+	found := map[string]string{}
+
+	for index := range text.NumField() {
+		if field := text.Field(index); field.Kind() == reflect.String {
+			found[text.Type().Field(index).Name] = field.String()
+		}
+	}
+
+	for reason, label := range chosen.Reasons {
+		found["reason "+string(reason)] = label
+	}
+
+	for cause, label := range chosen.Causes {
+		found["cause "+cause] = label
+	}
+
+	return found
 }
 
 // EmptyTexts names the texts of a language that are empty. A language is finished when this is empty.

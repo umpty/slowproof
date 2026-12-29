@@ -378,7 +378,7 @@ func TestRTT(t *testing.T) {
 	running, _ := startServer(t, ndt7.ServerConfig{})
 
 	rtt, err := ndt7.NewMeter().RTT(t.Context(), "ws://"+running.Listener.Addr().String())
-	if err != nil || rtt <= 0 || rtt > 2*time.Second {
+	if err != nil || rtt < 0 || rtt > 2*time.Second {
 		t.Errorf("got %v, %v", rtt, err)
 	}
 

@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	cardName      = "eth0"
 	flagHelp      = "--help"
 	flagDown      = "--down"
 	flagUp        = "--up"
@@ -56,7 +57,7 @@ func (machine) Link(context.Context, string) around.Link {
 	return around.Link{Kind: record.LinkEthernet, Mbit: 1000}
 }
 
-func (machine) Default(context.Context) string { return "eth0" }
+func (machine) Default(context.Context) string { return cardName }
 
 func (machine) Quiet(context.Context, string, time.Duration) (around.Delta, error) {
 	return around.Delta{Seconds: 1.5, RxBytes: 10, TxBytes: 10, CPU: 2}, nil
@@ -125,7 +126,7 @@ func newSession(t *testing.T) *session {
 		Stdin: strings.NewReader(""), Stdout: s.out, Stderr: s.err,
 		Getenv:     func(key string) string { return map[string]string{"SLOWPROOF_DB": filepath.Join(dir, "db")}[key] },
 		Executable: filepath.Join(dir, "slowproof"), GOOS: "linux", Version: "v0.0.0", Clock: s.clock, Machine: machine{}, Tester: s.tester,
-		HTTP: http.DefaultClient, Route: func(context.Context, string) (string, bool) { return "eth0", false },
+		HTTP: http.DefaultClient, Route: func(context.Context, string) around.Path { return around.Path{Iface: cardName} },
 	}
 
 	return s
@@ -608,4 +609,45 @@ func TestTheSameContractTypedAgainIsTheSameContract(t *testing.T) {
 
 	page := filepath.Join(s.dir, "r.html")
 	s.must(cmdReport, flagO, page)
+}
+
+func TestAServerNameThatLeadsToTheHomeIsWarnedAboutToo(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+	s.env.Route = func(context.Context, string) around.Path { return around.Path{Iface: cardName, Private: true} }
+	s.must(cmdContract, flagDown, "1000/800/600", flagUp, "100/80/50")
+
+	contains(t, "the server", s.must(cmdServer, flagURL, "wss://test.home.example:8443"), "every result is set aside")
+	contains(t, "the status", s.must(cmdStatus), "private network")
+}
+
+func TestAReportOverPartOfTheRecordNamesTheRunsOutsideIt(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+	s.setUp()
+	s.must(cmdRun, flagNow)
+	s.clock.now = s.clock.now.AddDate(0, 0, 2)
+	s.must(cmdRun, flagNow)
+
+	whole := s.must(cmdReport, flagO, "-")
+	if strings.Contains(whole, "more runs") {
+		t.Error("a report over everything names runs outside it")
+	}
+
+	part := s.must(cmdReport, flagFrom, "2027-03-03", flagO, "-")
+	contains(t, "the part", part, "more runs, from 2027-03-01 to 2027-03-0")
+}
+
+func TestTheProgramOfTheTimerCanBeGiven(t *testing.T) {
+	t.Parallel()
+
+	s := newSession(t)
+	program := filepath.Join(s.dir, "stable", "slowproof")
+
+	line := s.must(cmdTimer, "cron", "--program", program)
+	if !strings.Contains(line, "'"+program+"' 'run'") || strings.Contains(line, s.env.Executable) {
+		t.Errorf("got %q", line)
+	}
 }

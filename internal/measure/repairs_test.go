@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umpty/slowproof/internal/around"
 	"github.com/umpty/slowproof/internal/judge"
 	"github.com/umpty/slowproof/internal/measure"
 	"github.com/umpty/slowproof/internal/ndt7"
 	"github.com/umpty/slowproof/internal/record"
+	"github.com/umpty/slowproof/internal/store"
 )
 
 const opDial = "dial"
@@ -31,7 +33,7 @@ func TestServerOnThisComputerIsNotTested(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, record.ServerOwn)
-	l.runner.Route = func(context.Context, string) (string, bool) { return "lo", true }
+	l.runner.Route = func(context.Context, string) around.Path { return around.Path{Iface: "lo", Loopback: true} }
 	l.firstDue(t)
 
 	outcome, err := l.runner.Once(t.Context(), record.OriginPlan)
@@ -45,7 +47,7 @@ func TestTheInterfaceOfTheRouteIsReadNotTheDefaultOne(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, record.ServerOwn)
-	l.runner.Route = func(context.Context, string) (string, bool) { return "wg0", false }
+	l.runner.Route = func(context.Context, string) around.Path { return around.Path{Iface: "wg0"} }
 	l.firstDue(t)
 
 	_, err := l.runner.Once(t.Context(), record.OriginPlan)
@@ -58,7 +60,7 @@ func TestWhenTheRouteIsNotKnownTheDefaultInterfaceIsUsed(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, record.ServerOwn)
-	l.runner.Route = func(context.Context, string) (string, bool) { return "", false }
+	l.runner.Route = func(context.Context, string) around.Path { return around.Path{} }
 	l.firstDue(t)
 
 	_, err := l.runner.Once(t.Context(), record.OriginPlan)
@@ -234,4 +236,104 @@ func TestResentPacketsWithinTheAllowanceAreNotOtherTraffic(t *testing.T) {
 	outcome, err := l.runner.Once(t.Context(), record.OriginPlan)
 	noError(t, err)
 	is(t, "group", judge.Judge(outcome.Run, contractOf(t, l)).Group, judge.GroupCounted)
+}
+
+func (l *lab) cardCounts(down, up uint64) {
+	var step uint64
+
+	l.machine.moved = func() (uint64, uint64) {
+		step++
+
+		switch step {
+		case 1:
+			return 0, 0
+		case 2:
+			return down, 0
+		default:
+			return down, up
+		}
+	}
+}
+
+func TestTheCountOfTheSystemSeesWhatTheAllowanceHid(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wire  = 700_000_000
+		other = 15_000_000
+	)
+
+	for name, test := range map[string]struct {
+		wire  int64
+		group judge.Group
+	}{
+		"the system counted": {wire, judge.GroupOtherTraffic},
+		"the system did not": {0, judge.GroupCounted},
+	} {
+		l := newLab(t, record.ServerOwn)
+		l.tester.down.Wire, l.tester.up.Wire = test.wire, test.wire/10
+		l.cardCounts(wire*105/100+other, 70_000_000*105/100)
+		l.firstDue(t)
+
+		outcome, err := l.runner.Once(t.Context(), record.OriginPlan)
+		noError(t, err)
+		is(t, name, judge.Judge(outcome.Run, contractOf(t, l)).Group, test.group)
+	}
+}
+
+func TestTheCountOfTheSystemStaysWithTheRun(t *testing.T) {
+	t.Parallel()
+
+	l := newLab(t, record.ServerOwn)
+	l.tester.down.Wire, l.tester.up.Wire = 640_000_000, 66_000_000
+	l.firstDue(t)
+
+	_, err := l.runner.Once(t.Context(), record.OriginPlan)
+	noError(t, err)
+
+	run := l.runs(t)[0]
+	is(t, "down", run.Around.OwnDown, int64(640_000_000))
+	is(t, "up", run.Around.OwnUp, int64(66_000_000))
+}
+
+func TestAServerReachedByANameIsJudgedByTheAddressItLeadsTo(t *testing.T) {
+	t.Parallel()
+
+	l := newLab(t, record.ServerOwn)
+	l.runner.Route = func(context.Context, string) around.Path { return around.Path{Iface: "eth7", Private: true} }
+	l.settings(t, func(settings *store.Settings) { settings.ServerURL = "wss://test.home.example:8443" })
+	l.firstDue(t)
+
+	outcome, err := l.runner.Once(t.Context(), record.OriginPlan)
+	noError(t, err)
+
+	verdict := judge.Judge(outcome.Run, contractOf(t, l))
+	is(t, "group", verdict.Group, judge.GroupSetAside)
+	is(t, "reason", slices.Contains(verdict.Reasons, judge.ReasonServerLocal), true)
+	is(t, "kept", l.runs(t)[0].Around.ServerPrivate, true)
+}
+
+func TestAServerOnTheInternetIsNotPrivate(t *testing.T) {
+	t.Parallel()
+
+	l := newLab(t, record.ServerOwn)
+	l.firstDue(t)
+
+	_, err := l.runner.Once(t.Context(), record.OriginPlan)
+	noError(t, err)
+	is(t, "private", l.runs(t)[0].Around.ServerPrivate, false)
+}
+
+func TestAllowanceOfFortyPercentAndNotMore(t *testing.T) {
+	t.Parallel()
+
+	l := newLab(t, record.ServerOwn)
+	l.cardCounts(600_000_000*150/100, 62_000_000*150/100)
+	l.firstDue(t)
+
+	outcome, err := l.runner.Once(t.Context(), record.OriginPlan)
+	noError(t, err)
+	is(t, "group", judge.Judge(outcome.Run, contractOf(t, l)).Group, judge.GroupOtherTraffic)
+	is(t, "the allowance", judge.AllowancePercent, 40)
+	is(t, "the allowance with the count", judge.WireAllowancePercent, 5)
 }

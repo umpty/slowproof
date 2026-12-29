@@ -355,3 +355,46 @@ func noError(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+const firstVersion = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE contract (id INTEGER PRIMARY KEY, set_at INTEGER NOT NULL, down_max INTEGER NOT NULL, down_normal INTEGER NOT NULL,
+	down_min INTEGER NOT NULL, up_max INTEGER NOT NULL, up_normal INTEGER NOT NULL, up_min INTEGER NOT NULL) STRICT;
+CREATE TABLE slot (day TEXT NOT NULL, idx INTEGER NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY (day, idx)) STRICT;
+CREATE TABLE run (
+	id INTEGER PRIMARY KEY, contract_id INTEGER NOT NULL, at INTEGER NOT NULL, planned_at INTEGER NOT NULL, utc_offset INTEGER NOT NULL,
+	day TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL,
+	server_kind TEXT NOT NULL, server_host TEXT NOT NULL, connections INTEGER NOT NULL, seconds INTEGER NOT NULL,
+	down_bps INTEGER NOT NULL, up_bps INTEGER NOT NULL, down_bytes INTEGER NOT NULL, up_bytes INTEGER NOT NULL,
+	data_bytes INTEGER NOT NULL, rtt_ms REAL NOT NULL,
+	link TEXT NOT NULL, link_mbit INTEGER NOT NULL, cpu_before REAL NOT NULL, cpu_during REAL NOT NULL,
+	idle_rx INTEGER NOT NULL, idle_tx INTEGER NOT NULL, idle_after_rx INTEGER NOT NULL, idle_after_tx INTEGER NOT NULL,
+	foreign_down INTEGER NOT NULL, foreign_up INTEGER NOT NULL
+) STRICT;
+INSERT INTO run VALUES (1, 1, 1800000000, 0, 0, '2027-01-15', 'plan', 'done', '', '', 'own', 'x', 1, 10, 1, 1, 1, 1, 1, 1.0, 'ethernet', 1000, 1, 1, 1, 1, 1, 1, 1, 1);
+PRAGMA user_version = 1;
+`
+
+func TestADatabaseOfTheFirstVersionGetsTheCountsOfTheSystem(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "slowproof.db")
+
+	old, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	noError(t, err)
+	_, err = old.ExecContext(t.Context(), firstVersion)
+	noError(t, err)
+	noError(t, old.Close())
+
+	opened, err := store.Open(t.Context(), path)
+	noError(t, err)
+
+	t.Cleanup(func() { noError(t, opened.Close()) })
+
+	runs, err := opened.Runs(t.Context(), "", "")
+	noError(t, err)
+
+	if len(runs) != 1 || runs[0].Around.OwnDown != record.Unknown || runs[0].Around.ServerPrivate {
+		t.Errorf("got %+v", runs)
+	}
+}

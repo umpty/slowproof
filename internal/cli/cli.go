@@ -42,7 +42,7 @@ type Environment struct {
 	Machine    around.Reader
 	Tester     measure.Tester
 	// Route finds the interface that carries a connection. The program uses the answer of the system.
-	Route func(ctx context.Context, remote string) (name string, loopback bool)
+	Route func(ctx context.Context, remote string) around.Path
 	HTTP  *http.Client
 }
 

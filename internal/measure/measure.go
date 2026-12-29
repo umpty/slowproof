@@ -68,7 +68,7 @@ type Runner struct {
 	// Locate asks M-Lab for servers. It is only called when the user agreed.
 	Locate func(ctx context.Context) ([]ndt7.Target, error)
 	// Route names the interface that carries a connection to an address. It defaults to the answer of the system.
-	Route func(ctx context.Context, remote string) (name string, loopback bool)
+	Route func(ctx context.Context, remote string) around.Path
 	// Idle is how long the computer is watched before a test.
 	Idle time.Duration
 }
@@ -317,6 +317,7 @@ func notMeasured(contract *record.Contract, settings *store.Settings, origin rec
 		Around: record.Surroundings{
 			Link: record.LinkUnknown, CPUBefore: record.Unknown, CPUDuring: record.Unknown,
 			IdleRx: record.Unknown, IdleTx: record.Unknown, IdleAfterRx: record.Unknown, IdleAfterTx: record.Unknown, ForeignDown: record.Unknown, ForeignUp: record.Unknown,
+			OwnDown: record.Unknown, OwnUp: record.Unknown,
 		},
 	}
 }

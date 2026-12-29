@@ -54,7 +54,7 @@ func TestReportStatesLimitsFirstAndNumbersThatAddUp(t *testing.T) {
 
 	for _, want := range []string{
 		"Download", "Upload", "<svg", "Why runs were not counted", "Wi-Fi", "Rules, fixed before measuring",
-		"1 connection(s)", "1,000,000 bit", "All runs", "What is in this file", "Not in it: public address",
+		"1 connection, ", "1,000,000 bit", "All runs", "What is in this file", "Not in it: public address",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the report lacks %q", want)

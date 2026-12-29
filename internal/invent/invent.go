@@ -20,6 +20,7 @@ const (
 	cpuLoadSpread  = 15.0
 	trafficSpread  = 200_000
 	foreignSpread  = 500_000
+	ownBytes       = 100_000_000
 	eveningFrom    = 19
 	eveningTo      = 23
 	dayFactorBase  = 0.93
@@ -73,6 +74,7 @@ func one(contract *record.Contract, at time.Time, generator *rand.Rand) record.R
 			IdleRx:    int64(generator.IntN(trafficSpread)), IdleTx: int64(generator.IntN(trafficSpread)),
 			IdleAfterRx: int64(generator.IntN(trafficSpread)), IdleAfterTx: int64(generator.IntN(trafficSpread)),
 			ForeignDown: int64(generator.IntN(foreignSpread)), ForeignUp: int64(generator.IntN(foreignSpread)),
+			OwnDown: ownBytes, OwnUp: ownBytes,
 		},
 	}
 
@@ -112,6 +114,7 @@ func disturb(run *record.Run, roll int) {
 		run.Around = record.Surroundings{
 			Link: record.LinkUnknown, CPUBefore: record.Unknown, CPUDuring: record.Unknown, IdleRx: record.Unknown,
 			IdleTx: record.Unknown, IdleAfterRx: record.Unknown, IdleAfterTx: record.Unknown, ForeignDown: record.Unknown, ForeignUp: record.Unknown,
+			OwnDown: record.Unknown, OwnUp: record.Unknown,
 		}
 	case roll < rollManual:
 		run.Origin = record.OriginManual

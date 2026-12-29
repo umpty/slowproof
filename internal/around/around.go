@@ -110,21 +110,35 @@ func quiet(ctx context.Context, reader Reader, iface string, window time.Duratio
 	return Between(first, reader.Snapshot(ctx, iface)), nil
 }
 
-// Route names the interface that carries a connection to host:port, and says whether that is the loopback
-// interface. It asks the system which way it would send, by connecting a socket without sending anything, so a
-// route of a VPN with its own table or with half routes is seen. It returns an empty name when the way is not known.
-func Route(ctx context.Context, remote string) (name string, loopback bool) {
+// Path is the way to a test server: the interface that carries it, and whether the address the name of the server
+// leads to is this computer or a private network, which would measure the home network and not the line.
+type Path struct {
+	Iface    string
+	Loopback bool
+	Private  bool
+}
+
+// Route finds the way to host:port. It asks the system which way it would send, by connecting a socket without
+// sending anything, so a route of a VPN with its own table or with half routes is seen. The address is the one the
+// name leads to, found at every call. The interface is empty when the way is not known.
+func Route(ctx context.Context, remote string) Path {
 	host, port, err := net.SplitHostPort(remote)
 	if err != nil {
-		return "", false
+		return Path{}
 	}
 
 	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return "", false
+		return Path{}
 	}
 
-	for _, address := range addresses {
+	var path Path
+
+	for position, address := range addresses {
+		if position == 0 {
+			path.Private = Local(address)
+		}
+
 		conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(address.String(), port))
 		if err != nil {
 			continue
@@ -138,11 +152,16 @@ func Route(ctx context.Context, remote string) (name string, loopback bool) {
 		}
 
 		if found, isLoopback := interfaceOf(local.Addr()); found != "" {
-			return found, isLoopback
+			return Path{Iface: found, Loopback: isLoopback, Private: Local(address)}
 		}
 	}
 
-	return "", false
+	return path
+}
+
+// Local says whether an address is this computer or in a private network.
+func Local(address netip.Addr) bool {
+	return address.IsLoopback() || address.IsPrivate() || address.IsLinkLocalUnicast()
 }
 
 func interfaceOf(local netip.Addr) (name string, loopback bool) {

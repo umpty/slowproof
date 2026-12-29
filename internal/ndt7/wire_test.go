@@ -1,0 +1,45 @@
+package ndt7_test
+
+import (
+	"runtime"
+	"testing"
+
+	"github.com/umpty/slowproof/internal/ndt7"
+	"github.com/umpty/slowproof/internal/record"
+)
+
+func TestWireIsTheCountOfTheSystem(t *testing.T) {
+	t.Parallel()
+
+	_, target := startServer(t, ndt7.ServerConfig{})
+	options := ndt7.Options{Seconds: 1, MaxBytes: 1 << 40, Connections: 2}
+	meter := ndt7.NewMeter()
+
+	for name, run := range map[string]func() (ndt7.Result, error){
+		"download": func() (ndt7.Result, error) { return meter.Download(t.Context(), target.Download, options) },
+		"upload":   func() (ndt7.Result, error) { return meter.Upload(t.Context(), target.Upload, options) },
+	} {
+		result, err := run()
+		noError(t, err)
+
+		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+			is(t, name+" without a count", result.Wire, int64(record.Unknown))
+
+			continue
+		}
+
+		if result.Wire < result.Moved || result.Wire > result.Moved*12/10 {
+			t.Errorf("%s: the system counted %d for %d of payload", name, result.Wire, result.Moved)
+		}
+	}
+}
+
+func TestWireIsUnknownWhenOneConnectionNeverCame(t *testing.T) {
+	t.Parallel()
+
+	known := ndt7.Result{Bytes: 1, Wire: 100}
+	unknown := ndt7.Result{Bytes: 1, Wire: record.Unknown}
+
+	is(t, "both known", ndt7.Combine([]ndt7.Result{known, known}).Wire, int64(200))
+	is(t, "one unknown", ndt7.Combine([]ndt7.Result{known, unknown}).Wire, int64(record.Unknown))
+}

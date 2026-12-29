@@ -178,7 +178,7 @@ func status(ctx context.Context, arguments []string, env *Environment) error {
 			return fmt.Errorf("reading the settings: %w", err)
 		}
 
-		describeServer(env, &settings)
+		describeServer(ctx, env, &settings)
 
 		return showRecord(ctx, opened, &settings, env)
 	}())

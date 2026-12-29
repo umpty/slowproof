@@ -328,14 +328,18 @@ func TestRealReaderReadsThisComputer(t *testing.T) {
 func TestRouteFindsTheInterfaceThatCarriesTheTest(t *testing.T) {
 	t.Parallel()
 
-	name, loopback := Route(t.Context(), "127.0.0.1:9")
-	if name == "" || !loopback {
-		t.Errorf("a server on this computer gave %q, loopback %v", name, loopback)
+	path := Route(t.Context(), "127.0.0.1:9")
+	if path.Iface == "" || !path.Loopback || !path.Private {
+		t.Errorf("a server on this computer gave %+v", path)
+	}
+
+	if path := Route(t.Context(), "localhost:9"); !path.Loopback || !path.Private {
+		t.Errorf("a name that leads to this computer gave %+v", path)
 	}
 
 	for _, remote := range []string{"", "no port", "127.0.0.1"} {
-		if name, _ := Route(t.Context(), remote); name != "" {
-			t.Errorf("%q gave the interface %q", remote, name)
+		if path := Route(t.Context(), remote); path.Iface != "" {
+			t.Errorf("%q gave the interface %q", remote, path.Iface)
 		}
 	}
 
